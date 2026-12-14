@@ -7,9 +7,12 @@ services:
     restart: unless-stopped
     environment:
       APP_ENV: staging-moscow
+      ROUTE_DB_PATH: /state/routes.sqlite3
       TRAFFIC_FIXTURE_MODE: "off"
       NAVIGATOR_API_KEYS: ${STAGING_API_KEYS:?Set STAGING_API_KEYS in deploy/staging/.env}
       OSRM_BASE_URL: ${STAGING_OSRM_URL:-http://127.0.0.1:5000}
+    volumes:
+      - routes:/state
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:18081/v1/health', timeout=3).close()"]
       interval: 30s
@@ -32,5 +35,6 @@ services:
       - certificates:/data
       - config:/config
 volumes:
+  routes:
   certificates:
   config:

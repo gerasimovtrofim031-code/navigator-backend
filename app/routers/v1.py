@@ -128,7 +128,7 @@ async def routes(request: Request, payload: RouteRequest):
 
 
 @router.post("/routes/{route_id}/progress", response_model=RouteProgressResponse)
-async def route_progress(request: Request, route_id: str, position: RouteProgressRequest):
+def route_progress(request: Request, route_id: str, position: RouteProgressRequest):
     route = live_routes.get_route(route_id)
     if route is None:
         return error_response(request.state.request_id, 404, "not_found", "Маршрут не найден или истёк")

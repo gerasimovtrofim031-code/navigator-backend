@@ -1,7 +1,10 @@
+import asyncio
+import sqlite3
 from collections import OrderedDict
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from math import cos, hypot, radians
-from time import monotonic
+from time import monotonic, time
 from uuid import uuid4
 
 from app.config import settings
@@ -150,6 +153,9 @@ async def build_live_routes(points: list[GeoPoint], options: RouteOptions) -> li
         raise RoutingUnavailable
     last_success_at = now
     osrm_online = True
+    if settings.route_db_path:
+        await asyncio.to_thread(persist_routes, settings.route_db_path, routes)
+        return routes
     expires_at = monotonic() + ROUTE_TTL_SECONDS
     prune_routes(monotonic())
     for route in routes:
@@ -164,7 +170,27 @@ def prune_routes(now: float) -> None:
         stored_routes.popitem(last=False)
 
 
+def open_store(path: str) -> sqlite3.Connection:
+    db = sqlite3.connect(path, timeout=3)
+    db.execute("CREATE TABLE IF NOT EXISTS routes (id TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL)")
+    db.execute("CREATE INDEX IF NOT EXISTS route_expiry ON routes(expires)")
+    return db
+
+
+def persist_routes(path: str, routes: list[Route]) -> None:
+    now = time()
+    with closing(open_store(path)) as db, db:
+        db.execute("DELETE FROM routes WHERE expires <= ?", (now,))
+        db.executemany("INSERT INTO routes VALUES (?, ?, ?)", [
+            (route.id, now + ROUTE_TTL_SECONDS, route.model_dump_json(by_alias=True)) for route in routes
+        ])
+
+
 def get_route(route_id: str) -> Route | None:
+    if settings.route_db_path:
+        with closing(open_store(settings.route_db_path)) as db:
+            row = db.execute("SELECT payload FROM routes WHERE id = ? AND expires > ?", (route_id, time())).fetchone()
+        return Route.model_validate_json(row[0]) if row else None
     prune_routes(monotonic())
     cached = stored_routes.get(route_id)
     return cached[1] if cached else None

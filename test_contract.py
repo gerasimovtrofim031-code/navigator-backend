@@ -4,6 +4,7 @@ from os import environ
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -160,6 +161,31 @@ class ContractTest(unittest.TestCase):
         self.assertLess(progress["remainingDistanceM"], route["distanceMeters"])
         with patch("app.services.live_routes.monotonic", return_value=float("inf")):
             self.assertEqual(404, self.client.post(endpoint, json={"lon": TURN[0], "lat": TURN[1]}).status_code)
+
+    def test_progress_survives_process_replacement_until_ttl(self):
+        with TemporaryDirectory() as directory:
+            path = str(Path(directory) / "routes.sqlite3")
+            with patch.object(settings, "route_db_path", path):
+                with patch("app.services.live_routes.request_osrm_route", return_value=OSRM_ROUTE):
+                    route = self.client.post("/v1/routes", json=REQUEST).json()["routes"][0]
+                endpoint = f"/v1/routes/{route['id']}/progress"
+                code = (
+                    "from fastapi.testclient import TestClient\n"
+                    "from app.main import app\n"
+                    f"r = TestClient(app).post('{endpoint}', headers={{'X-Api-Key':'temporary'}}, "
+                    "json={'lon':39.725,'lat':43.584})\n"
+                    "print(r.status_code, r.json()['nextManeuverIndex'])"
+                )
+                result = subprocess.run(
+                    [sys.executable, "-c", code], cwd=Path(__file__).parent,
+                    env={**environ, "ROUTE_DB_PATH": path, "NAVIGATOR_API_KEYS": "temporary"},
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual("200 2", result.stdout.strip(), result.stderr)
+                with patch("app.services.live_routes.time", return_value=1e12):
+                    expired = self.client.post(endpoint, json={"lon": TURN[0], "lat": TURN[1]})
+                    self.assertEqual(404, expired.status_code)
+                    self.assertEqual("not_found", expired.json()["error"]["type"])
 
     def test_no_route_and_outage_are_distinct(self):
         with patch("app.services.live_routes.request_osrm_route", return_value={"code": "NoRoute"}):
