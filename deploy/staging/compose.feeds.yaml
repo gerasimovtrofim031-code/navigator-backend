@@ -1,0 +1,13 @@
+services:
+  api:
+    environment:
+      TRAFFIC_SNAPSHOT_PATH: /feeds/traffic.json
+      EVENTS_SNAPSHOT_PATH: /feeds/events.json
+      EVENTS_TTL_SECONDS: "120"
+    volumes:
+      - type: bind
+        source: ${STAGING_FEEDS_DIR:?Set STAGING_FEEDS_DIR}
+        target: /feeds
+        read_only: true
+        bind:
+          create_host_path: false

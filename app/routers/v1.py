@@ -12,7 +12,7 @@ from app.models.contract import (
     SearchResponse, SearchResult, SourceStatus, TrafficResponse,
 )
 from app.models.schemas import GeoPoint
-from app.services import geocoder, live_routes, traffic_fixtures
+from app.services import geocoder, live_routes, snapshots, traffic_fixtures
 from app.services.contract_http import error_response
 from app.services.regional_catalog import active_catalog
 from app.services.sochi_seed import search_places
@@ -144,7 +144,7 @@ def route_progress(request: Request, route_id: str, position: RouteProgressReque
 
 
 @router.get("/traffic", response_model=TrafficResponse)
-async def traffic(request: Request, response: Response, bbox: str, zoom: int = Query(ge=8, le=18)):
+def traffic(request: Request, response: Response, bbox: str, zoom: int = Query(ge=8, le=18)):
     try:
         bounds = parse_bbox(bbox)
     except ValueError:
@@ -161,6 +161,21 @@ async def traffic(request: Request, response: Response, bbox: str, zoom: int = Q
             coverage=traffic_fixtures.coverage_for(segments),
             features=[traffic_fixtures.to_feature(segment, zoom, sampled_at, expires_at) for segment in segments],
         )
+    data, _ = snapshots.load("traffic", now)
+    if data:
+        features = []
+        for feature in snapshots.measured(data, now):
+            if not snapshots.visible(feature.geometry, bounds):
+                continue
+            if zoom <= 10:
+                coords = feature.geometry.coordinates
+                geometry = feature.geometry.model_copy(update={"coordinates": [coords[0], coords[-1]]})
+                feature = feature.model_copy(update={"geometry": geometry})
+            features.append(feature)
+        return TrafficResponse(
+            requestId=request.state.request_id, sampledAt=data.sampled_at, expiresAt=data.expires_at,
+            coverage=data.coverage if any(f.properties.coverage for f in features) else 0, features=features,
+        )
     return TrafficResponse(
         requestId=request.state.request_id,
         sampledAt=now,
@@ -171,14 +186,25 @@ async def traffic(request: Request, response: Response, bbox: str, zoom: int = Q
 
 
 @router.get("/events", response_model=EventsResponse)
-async def events(request: Request, bbox: str, at: datetime | None = None):
+def events(request: Request, bbox: str, at: datetime | None = None):
     try:
-        parse_bbox(bbox)
+        bounds = parse_bbox(bbox)
     except ValueError:
         return error_response(request.state.request_id, 400, "bad_request", "Некорректный bbox")
     if at is not None and at.utcoffset() is None:
         return invalid(request, "Укажите часовой пояс времени запроса")
-    return EventsResponse(requestId=request.state.request_id, generatedAt=datetime.now(timezone.utc), features=[])
+    now = datetime.now(timezone.utc)
+    data, _ = snapshots.load("events", now)
+    if not data:
+        if settings.app_env == "dev" and not settings.events_snapshot_path:
+            return EventsResponse(requestId=request.state.request_id, generatedAt=now, features=[])
+        return error_response(request.state.request_id, 500, "upstream_unavailable", "Нет свежих данных о событиях", True)
+    when = at or now
+    return EventsResponse(requestId=request.state.request_id, generatedAt=data.generated_at, features=[
+        item for item in data.features if item.properties.valid_from <= when
+        and (not item.properties.valid_to or when < item.properties.valid_to)
+        and snapshots.visible(item.geometry, bounds)
+    ])
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -203,7 +229,8 @@ def health(request: Request):
             note=f"Тестовые данные пробок: {city}",
         )
     else:
-        traffic_source = SourceStatus(id="traffic", state="offline", coverageRatio=0, note="Источник пробок не подключён")
+        _, traffic_source = snapshots.load("traffic", now)
+    _, event_source = snapshots.load("events", now)
     return HealthResponse(
         requestId=request.state.request_id,
         checkedAt=now,
@@ -217,7 +244,7 @@ def health(request: Request):
                 note="Маршруты по дорожной сети без учёта пробок",
             ),
             traffic_source,
-            SourceStatus(id="events", state="offline", coverageRatio=0, note="Источник событий не подключён"),
+            event_source,
             SourceStatus(
                 id="geocoder",
                 state="ok",

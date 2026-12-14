@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     navigator_api_keys: str = ""
     route_db_path: str | None = None
     geocoder_db_path: str | None = None
+    events_snapshot_path: str | None = None
+    events_ttl_seconds: int = 120
+    traffic_snapshot_path: str | None = None
 
     @property
     def active_region(self) -> Literal["sochi", "moscow"]:

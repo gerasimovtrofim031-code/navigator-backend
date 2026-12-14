@@ -7,12 +7,21 @@ from math import cos, hypot, radians
 from time import monotonic, time
 from uuid import uuid4
 
+from pydantic import BaseModel
+
 from app.config import settings
 from app.models.contract import (
     LineString, LngLat, Maneuver, MatchedRoute, Route, RouteOptions, RouteProgressResponse,
 )
 from app.models.schemas import GeoPoint
 from app.services.osrm_router import request_osrm_route
+from app.services import snapshots
+
+
+class Trip(BaseModel):
+    route: Route
+    car: bool
+    seconds: list[float]
 
 
 class RoutingUnavailable(Exception):
@@ -25,7 +34,7 @@ class UnsupportedRoutingOptions(Exception):
 
 ROUTE_TTL_SECONDS = 25 * 60
 MAX_STORED_ROUTES = 512
-stored_routes: OrderedDict[str, tuple[float, Route]] = OrderedDict()
+stored_routes: OrderedDict[str, tuple[float, Trip]] = OrderedDict()
 last_success_at: datetime | None = None
 osrm_online: bool | None = None
 
@@ -77,10 +86,15 @@ def maneuver_type(kind: str, modifier: str | None, is_first: bool, is_last: bool
     return DIRECTIONS.get(modifier, "straight")
 
 
-def to_route(raw: dict, options: RouteOptions, now: datetime) -> Route:
+def edge_length(a, b):
+    return 111195 * hypot((b[0] - a[0]) * cos(radians(a[1])), b[1] - a[1])
+
+
+def to_route(raw: dict, options: RouteOptions, now: datetime) -> Trip:
     steps = [step for leg in raw["legs"] for step in leg["steps"]]
     coordinates: list[LngLat] = []
     maneuvers: list[Maneuver] = []
+    seconds = []
     for index, step in enumerate(steps):
         segment = [tuple(round(value, 6) for value in xy) for xy in step["geometry"]["coordinates"]]
         if not segment:
@@ -91,6 +105,11 @@ def to_route(raw: dict, options: RouteOptions, now: datetime) -> Route:
         for point in segment:
             if not coordinates or coordinates[-1] != point:
                 coordinates.append(point)
+        start = len(seconds)
+        lengths = [edge_length(a, b) for a, b in zip(coordinates[start:], coordinates[start + 1:])]
+        length = sum(lengths)
+        if length:
+            seconds.extend(step.get("duration", step["distance"]) * part / length for part in lengths)
 
         maneuver = step["maneuver"]
         kind = maneuver_type(maneuver["type"], maneuver.get("modifier"), index == 0, index == len(steps) - 1)
@@ -118,7 +137,7 @@ def to_route(raw: dict, options: RouteOptions, now: datetime) -> Route:
             exitNumber=maneuver.get("exit"),
         ))
 
-    return Route(
+    route = Route(
         id=uuid4().hex,
         geometry=LineString(coordinates=coordinates),
         distanceMeters=raw["distance"],
@@ -127,6 +146,32 @@ def to_route(raw: dict, options: RouteOptions, now: datetime) -> Route:
         coverage=0,
         maneuvers=maneuvers,
     )
+    total = sum(seconds)
+    if total:
+        seconds = [s * route.duration_seconds / total for s in seconds]
+    return Trip(route=route, seconds=seconds, car=options.travel_mode == "car")
+
+
+def forecast(trip, start, speeds):
+    """Пересчёт только непройденных рёбер; исходные времена OSRM неизменны."""
+    points = trip.route.geometry.coordinates
+    duration = covered = distance = 0.0
+    stamp = None
+    for i, (a, b, seconds) in enumerate(zip(points, points[1:], trip.seconds)):
+        fraction = min(1.0, i + 1 - start)
+        if fraction <= 0:
+            continue
+        length = edge_length(a, b)
+        distance += fraction * length
+        measurement = speeds.get((a, b))
+        if measurement:
+            sampled, speed, coverage = measurement
+            # Для остановившегося потока ограничиваем прогноз скоростью 1 км/ч.
+            seconds = seconds * (1 - coverage) + coverage * length * 3.6 / max(1, speed)
+            covered += fraction * length * coverage
+            stamp = min(stamp, sampled) if stamp else sampled
+        duration += fraction * seconds
+    return duration, min(1, covered / distance) if distance else 0, stamp
 
 
 async def build_live_routes(points: list[GeoPoint], options: RouteOptions) -> list[Route]:
@@ -144,9 +189,9 @@ async def build_live_routes(points: list[GeoPoint], options: RouteOptions) -> li
     data = await request_osrm_route(base_url, points, params)
     now = datetime.now(timezone.utc)
     if data["code"] in ("NoRoute", "NoSegment"):
-        routes = []
+        trips = []
     elif data["code"] == "Ok":
-        routes = [to_route(raw, options, now) for raw in data["routes"][:3]]
+        trips = [to_route(raw, options, now) for raw in data["routes"][:3]]
     elif options.avoid_tolls and data["code"] in ("InvalidValue", "InvalidOptions"):
         raise UnsupportedRoutingOptions
     else:
@@ -154,15 +199,30 @@ async def build_live_routes(points: list[GeoPoint], options: RouteOptions) -> li
     last_success_at = now
     osrm_online = True
     if settings.route_db_path:
-        await asyncio.to_thread(persist_routes, settings.route_db_path, routes)
-        return routes
+        await asyncio.to_thread(persist_routes, settings.route_db_path, trips)
+    else:
+        remember(trips)
+    speeds = await asyncio.to_thread(snapshots.speeds, now) if trips and trips[0].car else {}
+    routes = []
+    for trip in trips:
+        duration, coverage, stamp = forecast(trip, 0, speeds)
+        route = trip.route
+        if stamp:
+            route = route.model_copy(update={
+                "duration_seconds": duration, "eta_at": route.eta_at + timedelta(seconds=duration - route.duration_seconds),
+                "traffic_sampled_at": stamp, "coverage": coverage,
+            })
+        routes.append(route)
+    return routes
+
+
+def remember(trips):
     expires_at = monotonic() + ROUTE_TTL_SECONDS
     prune_routes(monotonic())
-    for route in routes:
-        stored_routes[route.id] = (expires_at, route)
+    for trip in trips:
+        stored_routes[trip.route.id] = (expires_at, trip)
     while len(stored_routes) > MAX_STORED_ROUTES:
         stored_routes.popitem(last=False)
-    return routes
 
 
 def prune_routes(now: float) -> None:
@@ -177,27 +237,27 @@ def open_store(path: str) -> sqlite3.Connection:
     return db
 
 
-def persist_routes(path: str, routes: list[Route]) -> None:
+def persist_routes(path: str, trips: list[Trip]) -> None:
     now = time()
     with closing(open_store(path)) as db, db:
         db.execute("DELETE FROM routes WHERE expires <= ?", (now,))
         db.executemany("INSERT INTO routes VALUES (?, ?, ?)", [
-            (route.id, now + ROUTE_TTL_SECONDS, route.model_dump_json(by_alias=True)) for route in routes
+            (trip.route.id, now + ROUTE_TTL_SECONDS, trip.model_dump_json(by_alias=True)) for trip in trips
         ])
 
 
-def get_route(route_id: str) -> Route | None:
+def get_route(route_id: str) -> Trip | None:
     if settings.route_db_path:
         with closing(open_store(settings.route_db_path)) as db:
             row = db.execute("SELECT payload FROM routes WHERE id = ? AND expires > ?", (route_id, time())).fetchone()
-        return Route.model_validate_json(row[0]) if row else None
+        return Trip.model_validate_json(row[0]) if row else None
     prune_routes(monotonic())
     cached = stored_routes.get(route_id)
     return cached[1] if cached else None
 
 
-def match_progress(route: Route, position: GeoPoint, request_id: str) -> RouteProgressResponse:
-    # Плоская проекция вокруг позиции достаточна для локального маршрута в Сочи.
+def match_progress(trip: Trip, position: GeoPoint, request_id: str) -> RouteProgressResponse:
+    route = trip.route
     meters_per_lon = 111_195 * cos(radians(position.lat))
     projected = [
         ((lon - position.lon) * meters_per_lon, (lat - position.lat) * 111_195)
@@ -218,7 +278,8 @@ def match_progress(route: Route, position: GeoPoint, request_id: str) -> RoutePr
             best_index = index + fraction
         traveled += length
     completed = best_distance / traveled if traveled else 1
-    remaining_duration = route.duration_seconds * (1 - completed)
+    now = datetime.now(timezone.utc)
+    remaining_duration, coverage, stamp = forecast(trip, best_index, snapshots.speeds(now) if trip.car else {})
     next_maneuver = next(
         (index for index, step in enumerate(route.maneuvers) if step.shape_index > best_index),
         len(route.maneuvers) - 1,
@@ -228,7 +289,8 @@ def match_progress(route: Route, position: GeoPoint, request_id: str) -> RoutePr
         matched=MatchedRoute(distanceFromStartM=route.distance_meters * completed, offRouteM=nearest_m),
         remainingDistanceM=route.distance_meters * (1 - completed),
         remainingDurationSeconds=remaining_duration,
-        etaAt=datetime.now(timezone.utc) + timedelta(seconds=remaining_duration),
+        etaAt=now + timedelta(seconds=remaining_duration),
         nextManeuverIndex=next_maneuver,
-        coverage=0,
+        trafficSampledAt=stamp,
+        coverage=coverage,
     )

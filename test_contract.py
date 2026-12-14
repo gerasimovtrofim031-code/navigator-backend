@@ -1,7 +1,8 @@
 import unittest
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+import json
+from datetime import datetime, timedelta, timezone
 from os import environ
 from pathlib import Path
 import subprocess
@@ -233,6 +234,78 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(("FeatureCollection", 0, []), (traffic["type"], traffic["coverage"], traffic["features"]))
         events = self.client.get("/v1/events", params={"bbox": BOUNDS}).json()
         self.assertEqual(("FeatureCollection", []), (events["type"], events["features"]))
+
+    def test_event_snapshot_distinguishes_empty_stale_and_missing(self):
+        now = datetime.now(timezone.utc)
+        before = (now - timedelta(seconds=30)).isoformat()
+        event = {"type": "Feature", "id": "line", "geometry": {
+            "type": "LineString", "coordinates": [[37.5, 55.75], [37.7, 55.75]],
+        }, "properties": {"type": "roadworks", "severity": 2, "description": "Ремонт",
+                          "confidence": .7, "validFrom": before}}
+        expired = {**event, "id": "point", "geometry": {"type": "Point", "coordinates": [37.6, 55.75]},
+                   "properties": {**event["properties"], "validTo": now.isoformat()}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "events.json"
+
+            def write(stamp, features):
+                path.write_text(json.dumps({"requestId": "provider", "generatedAt": stamp, "features": features}))
+
+            def events(at=now):
+                return self.client.get("/v1/events", params={"bbox": MOSCOW_BOUNDS, "at": at.isoformat()})
+
+            with patch.object(settings, "events_snapshot_path", str(path)):
+                self.assertEqual("upstream_unavailable", events().json()["error"]["type"])
+                write(before, [])
+                self.assertEqual([], events().json()["features"])
+                write(before, [event, expired])
+                self.assertEqual(["line"], [item["id"] for item in events().json()["features"]])
+                self.assertEqual(2, len(events(now - timedelta(seconds=1)).json()["features"]))
+                write((now - timedelta(minutes=3)).isoformat(), [])
+                self.assertEqual(500, events().status_code)
+                sources = self.client.get("/v1/health").json()["sources"]
+                self.assertEqual("stale", next(s["state"] for s in sources if s["id"] == "events"))
+
+    def test_eta_recomputes_remaining_directed_edges_from_original_times(self):
+        now = datetime.now(timezone.utc)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "traffic.json"
+
+            def write(speed, reverse=False, stale=False):
+                coords = [TURN, STATION["coordinates"]]
+                data = {"requestId": "source", "coverage": 1,
+                        "sampledAt": (now - timedelta(seconds=30)).isoformat(),
+                        "expiresAt": (now + timedelta(seconds=-1 if stale else 60)).isoformat(),
+                        "features": [{"id": "road", "properties": {"speedKph": speed, "coverage": 1, "congestion": 3},
+                                      "geometry": {"coordinates": coords[::-1] if reverse else coords}}]}
+                temp = path.with_suffix(".tmp")
+                temp.write_text(json.dumps(data))
+                temp.replace(path)
+
+            with patch.object(settings, "traffic_snapshot_path", str(path)), \
+                    patch("app.services.live_routes.request_osrm_route", return_value=OSRM_ROUTE):
+                write(5)
+                route = self.client.post("/v1/routes", json=REQUEST).json()["routes"][0]
+                url = f"/v1/routes/{route['id']}/progress"
+
+                def progress(position):
+                    return self.client.post(url, json={"lon": position[0], "lat": position[1]}).json()
+
+                self.assertGreater(route["durationSeconds"], 300)
+                self.assertAlmostEqual(route["durationSeconds"], progress(PORT["coordinates"])["remainingDurationSeconds"])
+                slow = progress(TURN)
+                self.assertEqual(1, slow["coverage"])
+                write(50)
+                fast = progress(TURN)
+                self.assertAlmostEqual(10 * fast["remainingDurationSeconds"], slow["remainingDurationSeconds"])
+                self.assertLess(self.client.post("/v1/routes", json=REQUEST).json()["routes"][0]["durationSeconds"],
+                                route["durationSeconds"])
+                self.assertEqual(0, progress(STATION["coordinates"])["coverage"])
+                write(5, reverse=True)
+                self.assertEqual(0, progress(TURN)["coverage"])
+                write(5, stale=True)
+                self.assertIsNone(progress(TURN)["trafficSampledAt"])
+                self.assertEqual(300, progress(PORT["coordinates"])["remainingDurationSeconds"])
+                self.assertEqual([], self.client.get("/v1/traffic", params={"bbox": BOUNDS, "zoom": 15}).json()["features"])
 
     def test_traffic_fixture_covers_all_levels_and_unknown_speed(self):
         with patch.multiple(settings, app_env="dev", traffic_fixture_mode="fresh"):

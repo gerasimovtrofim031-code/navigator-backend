@@ -150,6 +150,8 @@ class EventProperties(BaseModel):
     severity: int = Field(ge=1, le=3)
     valid_from: datetime = Field(alias="validFrom")
     valid_to: datetime | None = Field(None, alias="validTo")
+    description: str | None = None
+    confidence: float | None = Field(None, ge=0, le=1)
 
 
 class EventFeature(BaseModel):
