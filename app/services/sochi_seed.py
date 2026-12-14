@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import asyncio
 import math
 from time import monotonic
 
@@ -166,19 +167,21 @@ class NavigatorStateStore:
     async def get_traffic_segments(self, ttl_seconds: int) -> list[TrafficSegment]:
         sampled_at = self.last_updated_at
         expires_at = sampled_at + timedelta(seconds=ttl_seconds)
-        kurortny_geometry = await _road_geometry("seg-kurortny-center", [
-            GeoPoint(lat=43.5905, lon=39.7295),
-            GeoPoint(lat=43.5760, lon=39.7440),
-            GeoPoint(lat=43.5620, lon=39.7610),
-        ])
-        adler_geometry = await _road_geometry("seg-adler-highway", [
-            GeoPoint(lat=43.4850, lon=39.8950),
-            GeoPoint(lat=43.4550, lon=39.9350),
-        ])
-        polyana_geometry = await _road_geometry("seg-polyana-gorge-no-data", [
-            GeoPoint(lat=43.6250, lon=40.1450),
-            GeoPoint(lat=43.6600, lon=40.2200),
-        ])
+        kurortny_geometry, adler_geometry, polyana_geometry = await asyncio.gather(
+            _road_geometry("seg-kurortny-center", [
+                GeoPoint(lat=43.5905, lon=39.7295),
+                GeoPoint(lat=43.5760, lon=39.7440),
+                GeoPoint(lat=43.5620, lon=39.7610),
+            ]),
+            _road_geometry("seg-adler-highway", [
+                GeoPoint(lat=43.4850, lon=39.8950),
+                GeoPoint(lat=43.4550, lon=39.9350),
+            ]),
+            _road_geometry("seg-polyana-gorge-no-data", [
+                GeoPoint(lat=43.6250, lon=40.1450),
+                GeoPoint(lat=43.6600, lon=40.2200),
+            ]),
+        )
         return [
             TrafficSegment(
                 segmentId="seg-kurortny-center",
