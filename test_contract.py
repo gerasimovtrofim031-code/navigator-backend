@@ -235,6 +235,20 @@ class ContractTest(unittest.TestCase):
         events = self.client.get("/v1/events", params={"bbox": BOUNDS}).json()
         self.assertEqual(("FeatureCollection", []), (events["type"], events["features"]))
 
+    def test_routing_logs_have_categories_without_route_or_coordinates(self):
+        with self.assertLogs("app.routers.v1", level="WARNING") as capture:
+            for failure in (httpx.ReadTimeout("39.718641"), httpx.ConnectError("39.718641")):
+                with patch("app.services.live_routes.request_osrm_route", side_effect=failure):
+                    self.client.post("/v1/routes", json=REQUEST)
+            with patch("app.services.live_routes.request_osrm_route", return_value={"code": "NoRoute"}):
+                self.client.post("/v1/routes", json=REQUEST)
+            self.client.post("/v1/routes/private-id/progress", json={"lon": 39.718641, "lat": 43.58})
+        messages = "\n".join(capture.output)
+        for outcome in ("timeout", "provider_error", "no_route", "expired_or_unknown"):
+            self.assertIn("outcome=" + outcome, messages)
+        self.assertNotIn("39.718641", messages)
+        self.assertNotIn("private-id", messages)
+
     def test_event_snapshot_distinguishes_empty_stale_and_missing(self):
         now = datetime.now(timezone.utc)
         before = (now - timedelta(seconds=30)).isoformat()
@@ -367,6 +381,16 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(429, limited.status_code)
         self.assertEqual("rate_limited", limited.json()["error"]["type"])
         self.assertGreater(int(limited.headers["Retry-After"]), 0)
+        with patch("app.services.contract_http.monotonic", return_value=100 + int(limited.headers["Retry-After"])):
+            self.assertEqual(200, self.client.get("/v1/health").status_code)
+
+    def test_progress_rate_limit_is_shared_across_ids(self):
+        with patch("app.services.contract_http.monotonic", return_value=100):
+            with self.assertLogs("app.routers.v1"):
+                responses = [self.client.post(f"/v1/routes/{i}/progress", json={"lon": 37.6, "lat": 55.7})
+                             for i in range(11)]
+            self.assertEqual([404] * 10 + [429], [r.status_code for r in responses])
+            self.assertEqual("1", responses[-1].headers["Retry-After"])
 
     def test_demo_mounted_only_in_dev(self):
         code = (

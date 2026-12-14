@@ -111,6 +111,7 @@ async def routes(request: Request, payload: RouteRequest):
         return invalid(request, "Координаты выходят за допустимые пределы")
     catalog = active_catalog()
     if not all(contains(catalog.bounds, point) for point in points):
+        logger.warning("routing outcome=outside_region")
         return RouteResponse(
             requestId=request.state.request_id, routes=[],
             noRouteReason=f"Точки вне зоны маршрутизации: {catalog.city}",
@@ -124,10 +125,13 @@ async def routes(request: Request, payload: RouteRequest):
         return invalid(request, "Для этого профиля маршрутизации настройки недоступны")
     except (httpx.HTTPError, live_routes.RoutingUnavailable, KeyError, ValueError, TypeError) as exc:
         live_routes.osrm_online = False
-        logger.warning("Сбой маршрутизации: %s", type(exc).__name__)
+        outcome = "timeout" if isinstance(exc, httpx.TimeoutException) else "provider_error"
+        logger.warning("routing outcome=%s error=%s", outcome, type(exc).__name__)
         return error_response(
             request.state.request_id, 503, "upstream_unavailable", "Построение маршрута временно недоступно", True,
         )
+    if not results:
+        logger.warning("routing outcome=no_route")
     return RouteResponse(
         requestId=request.state.request_id,
         routes=results,
@@ -139,6 +143,7 @@ async def routes(request: Request, payload: RouteRequest):
 def route_progress(request: Request, route_id: str, position: RouteProgressRequest):
     route = live_routes.get_route(route_id)
     if route is None:
+        logger.warning("progress outcome=expired_or_unknown")
         return error_response(request.state.request_id, 404, "not_found", "Маршрут не найден или истёк")
     return live_routes.match_progress(route, position, request.state.request_id)
 
