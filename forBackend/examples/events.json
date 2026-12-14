@@ -1,0 +1,36 @@
+{
+  "type": "FeatureCollection",
+  "requestId": "req_01JG7X9K6Q",
+  "generatedAt": "2026-12-07T15:30:00Z",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "evt_551",
+      "geometry": { "type": "Point", "coordinates": [37.6178, 55.758] },
+      "properties": {
+        "type": "accident",
+        "severity": 3,
+        "description": "Столкновение двух автомобилей, занята правая полоса",
+        "validFrom": "2026-12-07T14:10:00Z",
+        "validTo": "2026-12-07T15:30:00Z",
+        "confidence": 0.87
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "evt_552",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[37.6117, 55.7513], [37.6105, 55.7503]]
+      },
+      "properties": {
+        "type": "roadworks",
+        "severity": 2,
+        "description": "Ремонт дороги, одна полоса закрыта",
+        "validFrom": "2026-12-06T08:00:00Z",
+        "validTo": null,
+        "confidence": 1.0
+      }
+    }
+  ]
+}

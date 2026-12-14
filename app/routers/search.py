@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Query, Request
-from app.models.schemas import PlaceItem, SearchResponse
+from app.models.schemas import GeoPoint, PlaceItem, SearchResponse
 from app.services.sochi_seed import reverse_sochi_place, search_sochi_places
 
-router = APIRouter(prefix="/v1", tags=["search"])
+router = APIRouter(prefix="/demo", tags=["search"])
 
 
 @router.get("/search", response_model=SearchResponse)

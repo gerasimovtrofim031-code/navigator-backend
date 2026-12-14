@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -6,13 +8,22 @@ class Settings(BaseSettings):
 
     app_env: str = "dev"
     region_name: str = "Sochi"
-    min_lon: float = 39.55
-    min_lat: float = 43.35
-    max_lon: float = 40.35
-    max_lat: float = 43.85
+    navigator_test_region: Literal["sochi", "moscow"] = "sochi"
+    sochi_min_lon: float = 39.55
+    sochi_min_lat: float = 43.35
+    sochi_max_lon: float = 40.35
+    sochi_max_lat: float = 43.85
     traffic_ttl_seconds: int = 60
+    traffic_fixture_mode: Literal["off", "fresh", "stale"] = "off"
     osrm_base_url: str = "http://localhost:5000"
+    osrm_walk_base_url: str | None = None
+    osrm_bike_base_url: str | None = None
     osrm_timeout_seconds: float = 5.0
+    navigator_api_keys: str = ""
+
+    @property
+    def active_region(self) -> Literal["sochi", "moscow"]:
+        return self.navigator_test_region if self.app_env == "dev" else "sochi"
 
 
 settings = Settings()

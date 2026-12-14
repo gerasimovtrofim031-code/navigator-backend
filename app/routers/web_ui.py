@@ -7,7 +7,7 @@ HTML_PAGE = """<!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <title>Навигатор Сочи — Веб-стенд</title>
+  <title>Навигатор Сочи — Веб-стенд (демо)</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
@@ -38,10 +38,11 @@ HTML_PAGE = """<!doctype html>
 </head>
 <body>
   <div class="sidebar">
-    <h1>Навигатор Сочи</h1>
+    <h1>Навигатор Сочи (демо)</h1>
+    <div class="hint">Демо-стенд работает на /demo-эндпоинтах и доступен только при APP_ENV=dev. Контрактный API — /docs.</div>
     <div id="status-box">Загрузка статуса...</div>
     <button class="secondary" onclick="setDataFreshness('refresh')">Пометить данные FRESH</button>
-    <button class="secondary" onclick="setDataFreshness('stale')">Симулировать STALE</button>
+    <button class="secondary" onclick="setDataFreshness('simulate-stale')">Симулировать STALE</button>
 
     <label>Клик по карте ставит:</label>
     <div class="mode-btns">
@@ -50,8 +51,8 @@ HTML_PAGE = """<!doctype html>
     </div>
     <div class="hint">Кликай в любое место на карте, выбирай готовое место ниже или впиши координаты вручную.</div>
 
-    <label>Быстрый выбор из списка мест</label>
-    <input id="search-input" placeholder="Поиск: вокзал, аэропорт, поляна..." oninput="filterPlaces()" />
+    <label>Быстрый поиск места в Сочи</label>
+    <input id="search-input" placeholder="Например: вокзал, аэропорт, поляна..." oninput="filterPlaces()" />
 
     <div class="row">
       <div>
@@ -144,13 +145,15 @@ HTML_PAGE = """<!doctype html>
     });
 
     async function loadPlaces() {
-      const res = await fetch('/v1/search?query=&lang=ru');
+      const res = await fetch('/demo/search?query=&lang=ru');
       const data = await res.json();
       places = data.items || [];
       renderPlaceSelects(places);
       if (places.length >= 2) {
-        setPoint('start', places[0].location.lat, places[0].location.lon, false);
-        setPoint('dest', places[6]?.location.lat ?? places[1].location.lat, places[6]?.location.lon ?? places[1].location.lon, false);
+        const start = places[0].location;
+        const dest = (places[6] || places[1]).location;
+        setPoint('start', start.lat, start.lon, false);
+        setPoint('dest', dest.lat, dest.lon, false);
         setClickMode('start');
       }
     }
@@ -175,13 +178,14 @@ HTML_PAGE = """<!doctype html>
 
     async function filterPlaces() {
       const q = document.getElementById('search-input').value;
-      const res = await fetch(`/v1/search?query=${encodeURIComponent(q)}&lang=ru`);
+      const res = await fetch(`/demo/search?query=${encodeURIComponent(q)}&lang=ru`);
       const data = await res.json();
-      renderPlaceSelects(data.items || []);
+      places = data.items || [];
+      renderPlaceSelects(places);
     }
 
     async function loadHealthAndOverlays() {
-      const hRes = await fetch('/v1/health');
+      const hRes = await fetch('/demo/health');
       const h = await hRes.json();
       const fresh = h.dataSource?.freshness === 'FRESH';
       document.getElementById('status-box').innerHTML = `
@@ -190,7 +194,7 @@ HTML_PAGE = """<!doctype html>
       `;
 
       overlaysLayer.clearLayers();
-      const tRes = await fetch('/v1/traffic');
+      const tRes = await fetch('/demo/traffic');
       const t = await tRes.json();
       (t.segments || []).forEach(seg => {
         const coords = (seg.geometry || []).map(pt => [pt.lat, pt.lon]);
@@ -203,7 +207,7 @@ HTML_PAGE = """<!doctype html>
           .addTo(overlaysLayer);
       });
 
-      const eRes = await fetch('/v1/events');
+      const eRes = await fetch('/demo/events');
       const e = await eRes.json();
       (e.events || []).forEach(ev => {
         const pt = ev.geometry?.[0];
@@ -215,7 +219,7 @@ HTML_PAGE = """<!doctype html>
     }
 
     async function setDataFreshness(mode) {
-      await fetch(`/v1/traffic/${mode}`, { method: 'POST' });
+      await fetch(`/demo/traffic/${mode}`, { method: 'POST' });
       await loadHealthAndOverlays();
     }
 
@@ -229,11 +233,11 @@ HTML_PAGE = """<!doctype html>
       const dLon = parseFloat(document.getElementById('dest-lon').value);
 
       if ([sLat, sLon, dLat, dLon].some(Number.isNaN)) {
-        errBox.textContent = 'Укажи координаты обеих точек (кликом по карте или в полях ввода).';
+        errBox.textContent = 'Укажи координаты обеих точек (кликом по карте, пресетом или в полях ввода).';
         return;
       }
 
-      const res = await fetch('/v1/routes', {
+      const res = await fetch('/demo/routes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

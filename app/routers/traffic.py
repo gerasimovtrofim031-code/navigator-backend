@@ -3,15 +3,14 @@ from app.config import settings
 from app.models.schemas import EventsResponse, TrafficResponse
 from app.services.sochi_seed import store
 
-router = APIRouter(prefix="/v1", tags=["traffic"])
+router = APIRouter(prefix="/demo", tags=["traffic"])
 
 
 @router.get("/traffic", response_model=TrafficResponse)
 async def get_traffic(request: Request) -> TrafficResponse:
-    segments = await store.get_traffic_segments(settings.traffic_ttl_seconds)
     return TrafficResponse(
         requestId=request.state.request_id,
-        segments=segments,
+        segments=await store.get_traffic_segments(settings.traffic_ttl_seconds),
     )
 
 

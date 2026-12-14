@@ -1,5 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import math
+from time import monotonic
+
+import httpx
+
 from app.models.schemas import (
     CoverageLevel,
     DataSourceStatus,
@@ -37,13 +41,6 @@ SOCHI_PLACES: list[PlaceItem] = [
         category="park",
     ),
     PlaceItem(
-        id="sochi-dendrarium",
-        title="Парк «Дендрарий»",
-        subtitle="Курортный проспект, 74, Хостинский район",
-        location=GeoPoint(lat=43.5736, lon=39.7429),
-        category="park",
-    ),
-    PlaceItem(
         id="sochi-matsesta",
         title="Мацеста (бальнеологический курорт)",
         subtitle="Курортный проспект / Мацестинская ул., Хостинский район",
@@ -58,11 +55,11 @@ SOCHI_PLACES: list[PlaceItem] = [
         category="district",
     ),
     PlaceItem(
-        id="sochi-adler-station",
-        title="Ж/Д вокзал Адлер",
-        subtitle="ул. Ленина, 113, Адлерский район",
-        location=GeoPoint(lat=43.4257, lon=39.9234),
-        category="transport",
+        id="sochi-adler-center",
+        title="Центр Адлера",
+        subtitle="ул. Кирова, Адлерский район",
+        location=GeoPoint(lat=43.4285, lon=39.9267),
+        category="district",
     ),
     PlaceItem(
         id="sochi-adler-airport",
@@ -108,8 +105,30 @@ def _haversine_meters(a: GeoPoint, b: GeoPoint) -> float:
     return 2 * earth_radius * math.asin(min(1.0, math.sqrt(h)))
 
 
+# Дорожная геометрия демо-сегментов: успешный снаппинг кэшируется на процесс,
+# после сбоя OSRM повторная попытка не чаще раза в минуту.
+_snapped_geometry: dict[str, list[GeoPoint]] = {}
+_snap_retry_at: dict[str, float] = {}
+SNAP_RETRY_SECONDS = 60.0
+
+
+async def _road_geometry(segment_id: str, fallback: list[GeoPoint]) -> list[GeoPoint]:
+    cached = _snapped_geometry.get(segment_id)
+    if cached is not None:
+        return cached
+    if _snap_retry_at.get(segment_id, 0.0) > monotonic():
+        return fallback
+    try:
+        snapped = await snap_points_to_road([fallback[0], fallback[-1]])
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        _snap_retry_at[segment_id] = monotonic() + SNAP_RETRY_SECONDS
+        return fallback
+    _snapped_geometry[segment_id] = snapped
+    return snapped
+
+
 class NavigatorStateStore:
-    """Хранит состояние свежести трафика, событий и покрытия в памяти."""
+    """Хранит текущее состояние пробок, событий и свежести данных в памяти."""
 
     def __init__(self) -> None:
         self.last_updated_at: datetime = datetime.now(timezone.utc)
@@ -147,24 +166,23 @@ class NavigatorStateStore:
     async def get_traffic_segments(self, ttl_seconds: int) -> list[TrafficSegment]:
         sampled_at = self.last_updated_at
         expires_at = sampled_at + timedelta(seconds=ttl_seconds)
-
-        kurortny_geom = await snap_points_to_road([
+        kurortny_geometry = await _road_geometry("seg-kurortny-center", [
             GeoPoint(lat=43.5905, lon=39.7295),
+            GeoPoint(lat=43.5760, lon=39.7440),
             GeoPoint(lat=43.5620, lon=39.7610),
         ])
-        adler_geom = await snap_points_to_road([
+        adler_geometry = await _road_geometry("seg-adler-highway", [
             GeoPoint(lat=43.4850, lon=39.8950),
             GeoPoint(lat=43.4550, lon=39.9350),
         ])
-        polyana_geom = await snap_points_to_road([
+        polyana_geometry = await _road_geometry("seg-polyana-gorge-no-data", [
             GeoPoint(lat=43.6250, lon=40.1450),
             GeoPoint(lat=43.6600, lon=40.2200),
         ])
-
         return [
             TrafficSegment(
                 segmentId="seg-kurortny-center",
-                geometry=kurortny_geom,
+                geometry=kurortny_geometry,
                 speedKph=19.0,
                 sampledAt=sampled_at,
                 expiresAt=expires_at,
@@ -172,7 +190,7 @@ class NavigatorStateStore:
             ),
             TrafficSegment(
                 segmentId="seg-adler-highway",
-                geometry=adler_geom,
+                geometry=adler_geometry,
                 speedKph=58.0,
                 sampledAt=sampled_at,
                 expiresAt=expires_at,
@@ -180,7 +198,7 @@ class NavigatorStateStore:
             ),
             TrafficSegment(
                 segmentId="seg-polyana-gorge-no-data",
-                geometry=polyana_geom,
+                geometry=polyana_geometry,
                 speedKph=None,
                 sampledAt=None,
                 expiresAt=None,
@@ -216,12 +234,16 @@ store = NavigatorStateStore()
 
 
 def search_sochi_places(query: str) -> list[PlaceItem]:
+    return search_places(SOCHI_PLACES, query)
+
+
+def search_places(places: list[PlaceItem], query: str) -> list[PlaceItem]:
     q = query.strip().lower()
     if not q:
-        return SOCHI_PLACES
+        return places
     words = [w for w in q.split() if w]
     results: list[PlaceItem] = []
-    for place in SOCHI_PLACES:
+    for place in places:
         haystack = f"{place.title} {place.subtitle or ''} {place.category or ''}".lower()
         if all(word in haystack for word in words):
             results.append(place)

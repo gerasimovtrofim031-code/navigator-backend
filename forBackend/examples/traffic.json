@@ -1,0 +1,60 @@
+{
+  "type": "FeatureCollection",
+  "requestId": "req_01JG7X9K5P",
+  "sampledAt": "2026-12-07T15:30:00Z",
+  "expiresAt": "2026-12-07T15:31:00Z",
+  "coverage": 0.82,
+  "features": [
+    {
+      "type": "Feature",
+      "id": "seg_8812",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[37.6142, 55.7546], [37.613, 55.7532]]
+      },
+      "properties": {
+        "speedKph": 24.0,
+        "freeFlowKph": 60.0,
+        "congestion": 2,
+        "coverage": 1.0,
+        "sampledAt": "2026-12-07T15:29:30Z",
+        "expiresAt": "2026-12-07T15:31:00Z",
+        "roadClass": "primary"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seg_8813",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[37.6037, 55.7313], [37.6049, 55.7339]]
+      },
+      "properties": {
+        "speedKph": null,
+        "freeFlowKph": null,
+        "congestion": 0,
+        "coverage": 0.0,
+        "sampledAt": null,
+        "expiresAt": null,
+        "roadClass": "secondary"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "seg_8814",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [[37.6092, 55.7492], [37.6075, 55.7472], [37.6055, 55.7442]]
+      },
+      "properties": {
+        "speedKph": 6.0,
+        "freeFlowKph": 60.0,
+        "congestion": 4,
+        "coverage": 1.0,
+        "sampledAt": "2026-12-07T15:29:45Z",
+        "expiresAt": "2026-12-07T15:31:00Z",
+        "roadClass": "trunk"
+      }
+    }
+  ]
+}

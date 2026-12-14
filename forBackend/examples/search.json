@@ -1,0 +1,23 @@
+{
+  "requestId": "req_01JG7X9K3M",
+  "results": [
+    {
+      "id": "place_12",
+      "title": "Тверская ул., 15",
+      "subtitle": "Москва, 2,4 км",
+      "point": { "type": "Point", "coordinates": [37.6185, 55.7602] }
+    },
+    {
+      "id": "place_13",
+      "title": "Парк Горького, главный вход",
+      "subtitle": "Москва, 5,1 км",
+      "point": { "type": "Point", "coordinates": [37.6036, 55.7311] }
+    },
+    {
+      "id": "place_14",
+      "title": "Тверская площадь",
+      "subtitle": "Москва, 1,4 км",
+      "point": { "type": "Point", "coordinates": [37.605, 55.7576] }
+    }
+  ]
+}

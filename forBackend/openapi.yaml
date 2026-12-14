@@ -1,0 +1,1102 @@
+openapi: 3.1.0
+info:
+  title: Navigator API
+  version: 1.0.0
+  summary: Внешний API навигатора для Android/iOS клиента на Kotlin Multiplatform
+  description: |
+    Контракт внешнего API `/v1` для клиентского KMP-приложения Navigator.
+
+    ## Правила
+    - Любая координата передаётся объектом GeoJSON (`Point` или `LineString`),
+      порядок координат — `[longitude, latitude]`, WGS84.
+    - Точность координат — 6 знаков после запятой.
+    - `bbox` в query — `[west, south, east, north]` (`minLon,minLat,maxLon,maxLat`).
+    - Все временные значения — ISO-8601 UTC с суффиксом `Z`.
+    - Расстояния — метры, время — секунды, числами.
+    - `null` означает «данных нет» и не должен трактоваться как ноль.
+    - Неизвестные поля клиент игнорирует; сервер может добавлять поля без
+      мажорного изменения версии.
+    - Каждый ответ содержит `requestId`. Если клиент передал `X-Request-Id`,
+      сервер возвращает его же.
+    - Ошибки возвращаются в едином конверте `ErrorResponse`.
+
+    ## Ответственность
+    Сервер отвечает за маршрутизацию, нормализацию ИТС, ETA, геокодинг,
+    события и map matching. Клиент отвечает за геолокацию, ведение, голос,
+    кэш и UI. Клиент не вычисляет пробки из сырых данных и не строит маршруты
+    самостоятельно.
+
+    ## Ограничения MVP
+    - Аутентификации пользователя нет.
+    - Доступ по анонимному API-ключу (`X-Api-Key`) и rate limit.
+    - Только автомобильный, пеший и велосипедный режимы.
+  contact:
+    name: Navigator client team
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+
+servers:
+  - url: https://api.navigator.example/v1
+    description: Production (placeholder, уточняется владельцем API)
+  - url: https://api.staging.navigator.example/v1
+    description: Staging / интеграционный контур
+
+security:
+  - ApiKeyAuth: []
+
+tags:
+  - name: search
+    description: Поиск и обратное геокодирование
+  - name: routes
+    description: Построение маршрутов и прогресс ведения
+  - name: traffic
+    description: Нормализованные дорожные сегменты
+  - name: events
+    description: Дорожные события ИТС
+  - name: status
+    description: Доступность и свежесть источников
+
+paths:
+  /search:
+    get:
+      tags: [search]
+      operationId: searchPlaces
+      summary: Поиск адресов и мест
+      description: |
+        Автодополнение для экрана поиска. Пустой `q` возвращает пустой список.
+        Результаты упорядочены по релевантности.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - name: q
+          in: query
+          required: true
+          description: Строка поиска, минимум 2 непробельных символа.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 200
+        - $ref: '#/components/parameters/BboxQuery'
+        - $ref: '#/components/parameters/LangQuery'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+      responses:
+        '200':
+          description: Результаты поиска (может быть пустым списком).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+              examples:
+                default:
+                  $ref: '#/components/examples/SearchExample'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reverse:
+    get:
+      tags: [search]
+      operationId: reverseGeocode
+      summary: Адрес точки
+      description: Отображаемый адрес для координаты на карте.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+            minimum: -90
+            maximum: 90
+        - name: lon
+          in: query
+          required: true
+          schema:
+            type: number
+            format: double
+            minimum: -180
+            maximum: 180
+        - $ref: '#/components/parameters/LangQuery'
+      responses:
+        '200':
+          description: Адрес точки.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReverseResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /routes:
+    post:
+      tags: [routes]
+      operationId: buildRoutes
+      summary: Построить маршруты
+      description: |
+        Возвращает до трёх альтернатив. Каждый маршрут содержит GeoJSON
+        `LineString`, манёвры со ссылкой на индекс точки и ETA с учётом
+        дорожной обстановки. Если маршрут не найден, возвращается `200` с
+        пустым `routes` и `noRouteReason`.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteRequest'
+            examples:
+              default:
+                $ref: '#/components/examples/RouteRequestExample'
+      responses:
+        '200':
+          description: Маршруты или пустой список.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteResponse'
+              examples:
+                default:
+                  $ref: '#/components/examples/RouteResponseExample'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /routes/{routeId}/progress:
+    post:
+      tags: [routes]
+      operationId: routeProgress
+      summary: Прогресс ведения и актуальный ETA
+      description: |
+        Сервер выполняет map matching позиции на ранее построенном маршруте и
+        возвращает остаток пути и времени с учётом текущих пробок.
+
+        Маршрут хранится на сервере 20–30 минут. Если `routeId` истёк или
+        неизвестен, возвращается `404`; клиент обязан построить маршрут заново.
+        Решение о пересчёте по `offRouteM` принимает клиент (гистерезис).
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - name: routeId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteProgressRequest'
+      responses:
+        '200':
+          description: Позиция сопоставлена с маршрутом.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteProgressResponse'
+              examples:
+                default:
+                  $ref: '#/components/examples/RouteProgressExample'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /traffic:
+    get:
+      tags: [traffic]
+      operationId: trafficByBbox
+      summary: Дорожные сегменты в видимой области
+      description: |
+        Возвращает GeoJSON `FeatureCollection` нормализованных сегментов.
+        Уровень загруженности (`congestion`) вычисляет сервер; клиент только
+        отображает его цветом. `speedKph = null` и `coverage = 0` означают
+        отсутствие данных, а не свободную дорогу.
+
+        На мелком масштабе сервер возвращает генерализованные сегменты.
+        Клиент кэширует ответ по сетке bbox и не опрашивает чаще `expiresAt`.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/BboxQuery'
+        - name: zoom
+          in: query
+          required: true
+          description: Целочисленный zoom камеры, 8–18.
+          schema:
+            type: integer
+            minimum: 8
+            maximum: 18
+      responses:
+        '200':
+          description: Сегменты дорожной обстановки.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrafficFeatureCollection'
+              examples:
+                default:
+                  $ref: '#/components/examples/TrafficExample'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /events:
+    get:
+      tags: [events]
+      operationId: eventsByBbox
+      summary: Активные дорожные события
+      description: |
+        Возвращает GeoJSON `FeatureCollection` событий. В MVP геометрия —
+        `Point`; клиент должен уметь обрабатывать и `LineString` на будущее.
+        События с истёкшим `validTo` не возвращаются.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - $ref: '#/components/parameters/BboxQuery'
+        - name: at
+          in: query
+          required: false
+          description: Момент времени; по умолчанию — текущее время сервера.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Активные события.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventFeatureCollection'
+              examples:
+                default:
+                  $ref: '#/components/examples/EventsExample'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /health:
+    get:
+      tags: [status]
+      operationId: health
+      summary: Доступность и свежесть источников
+      description: |
+        Публичный endpoint без API-ключа. Используется экраном статуса.
+        Возвращает состояние каждого источника, время последнего успеха и
+        покрытие. Не содержит пользовательских данных.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+      responses:
+        '200':
+          description: Состояние источников.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              examples:
+                default:
+                  $ref: '#/components/examples/HealthExample'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: |
+        Анонимный ключ клиента. Публичный по своей природе: не является
+        секретом и защищает только от случайного и нецелевого использования.
+        Ключи отдельные для Android/iOS и окружений, поддерживается ротация.
+
+  parameters:
+    RequestIdHeader:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Необязательный идентификатор запроса клиента; сервер возвращает его в `requestId`.
+      schema:
+        type: string
+        maxLength: 64
+    BboxQuery:
+      name: bbox
+      in: query
+      required: true
+      description: 'Область: `minLon,minLat,maxLon,maxLat`.'
+      schema:
+        type: string
+        pattern: '^-?[0-9]{1,3}(\.[0-9]+)?(,-?[0-9]{1,3}(\.[0-9]+)?){3}$'
+        example: '37.5800,55.7300,37.6500,55.7800'
+    LangQuery:
+      name: lang
+      in: query
+      required: false
+      description: Язык отображаемых строк (`instruction`, адреса).
+      schema:
+        type: string
+        enum: [ru, en]
+        default: ru
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос или заголовки.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Отсутствует или отозван API-ключ.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Ресурс не найден или истёк (например, `routeId`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: Данные валидны синтаксически, но неприемлемы (координаты, bbox).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Превышен rate limit. Клиент обязан уважать `Retry-After`.
+      headers:
+        Retry-After:
+          description: Секунды до следующей попытки.
+          schema:
+            type: integer
+            minimum: 1
+        X-RateLimit-Limit:
+          description: Лимит запросов в окне.
+          schema:
+            type: integer
+        X-RateLimit-Remaining:
+          description: Остаток запросов в окне.
+          schema:
+            type: integer
+        X-RateLimit-Reset:
+          description: Unix-время сброса окна.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Внутренняя ошибка или недоступность вышестоящего источника.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    GeoJsonPoint:
+      type: object
+      required: [type, coordinates]
+      additionalProperties: false
+      properties:
+        type:
+          const: Point
+        coordinates:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: number
+          description: '[longitude, latitude]'
+
+    GeoJsonLineString:
+      type: object
+      required: [type, coordinates]
+      additionalProperties: false
+      properties:
+        type:
+          const: LineString
+        coordinates:
+          type: array
+          minItems: 2
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items:
+              type: number
+          description: 'Массив [longitude, latitude], минимум 2 точки.'
+
+    SearchResult:
+      type: object
+      required: [id, title, point]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        subtitle:
+          type: [string, 'null']
+        point:
+          $ref: '#/components/schemas/GeoJsonPoint'
+
+    SearchResponse:
+      type: object
+      required: [requestId, results]
+      properties:
+        requestId:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchResult'
+
+    ReverseResponse:
+      type: object
+      required: [requestId, point, address]
+      properties:
+        requestId:
+          type: string
+        point:
+          $ref: '#/components/schemas/GeoJsonPoint'
+        address:
+          type: object
+          required: [formatted]
+          properties:
+            formatted:
+              type: string
+            street:
+              type: [string, 'null']
+            house:
+              type: [string, 'null']
+            city:
+              type: [string, 'null']
+            region:
+              type: [string, 'null']
+            country:
+              type: [string, 'null']
+
+    RouteRequest:
+      type: object
+      required: [origin, destination]
+      properties:
+        origin:
+          $ref: '#/components/schemas/GeoJsonPoint'
+        destination:
+          $ref: '#/components/schemas/GeoJsonPoint'
+        waypoints:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/GeoJsonPoint'
+        options:
+          $ref: '#/components/schemas/RouteOptions'
+
+    RouteOptions:
+      type: object
+      properties:
+        avoidTolls:
+          type: boolean
+          default: false
+        avoidTraffic:
+          type: boolean
+          default: false
+        travelMode:
+          type: string
+          enum: [car, walk, bike]
+          default: car
+        departureAt:
+          type: [string, 'null']
+          format: date-time
+          description: Плановое время отправления; `null` — сейчас.
+        lang:
+          type: string
+          enum: [ru, en]
+          default: ru
+        units:
+          type: string
+          enum: [metric, imperial]
+          default: metric
+
+    Maneuver:
+      type: object
+      required: [type, shapeIndex, instruction]
+      properties:
+        type:
+          type: string
+          enum:
+            - depart
+            - turn_left
+            - turn_right
+            - turn_slight_left
+            - turn_slight_right
+            - turn_sharp_left
+            - turn_sharp_right
+            - straight
+            - roundabout_enter
+            - roundabout_exit
+            - merge
+            - fork_left
+            - fork_right
+            - ramp
+            - uturn
+            - arrive
+        shapeIndex:
+          type: integer
+          minimum: 0
+          description: Индекс точки в `geometry.coordinates`; монотонно возрастает.
+        instruction:
+          type: string
+          description: Готовая к показу и озвучке строка на языке запроса.
+        distanceToNextMeters:
+          type: [number, 'null']
+          minimum: 0
+        exitNumber:
+          type: [integer, 'null']
+          minimum: 1
+
+    Route:
+      type: object
+      required: [id, geometry, distanceMeters, durationSeconds, etaAt, maneuvers]
+      properties:
+        id:
+          type: string
+          description: Opaque route id; используется в `/routes/{routeId}/progress`.
+        geometry:
+          $ref: '#/components/schemas/GeoJsonLineString'
+        distanceMeters:
+          type: number
+          minimum: 0
+        durationSeconds:
+          type: number
+          minimum: 0
+        etaAt:
+          type: string
+          format: date-time
+        trafficSampledAt:
+          type: [string, 'null']
+          format: date-time
+        coverage:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+        maneuvers:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/Maneuver'
+        tag:
+          type: [string, 'null']
+          description: Необязательная подпись варианта («Быстрый», «Без платных»).
+
+    RouteResponse:
+      type: object
+      required: [requestId, routes]
+      properties:
+        requestId:
+          type: string
+        routes:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/Route'
+        noRouteReason:
+          type: [string, 'null']
+          description: Причина отсутствия маршрута, если `routes` пуст.
+
+    RouteProgressRequest:
+      type: object
+      required: [lat, lon]
+      properties:
+        lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        lon:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        heading:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 360
+        speedKph:
+          type: [number, 'null']
+          minimum: 0
+
+    RouteProgressResponse:
+      type: object
+      required: [requestId, matched, remainingDistanceM, remainingDurationSeconds, etaAt, nextManeuverIndex]
+      properties:
+        requestId:
+          type: string
+        matched:
+          type: object
+          required: [distanceFromStartM, offRouteM]
+          properties:
+            segmentId:
+              type: [string, 'null']
+            distanceFromStartM:
+              type: number
+              minimum: 0
+            offRouteM:
+              type: number
+              minimum: 0
+        remainingDistanceM:
+          type: number
+          minimum: 0
+        remainingDurationSeconds:
+          type: number
+          minimum: 0
+        etaAt:
+          type: string
+          format: date-time
+        nextManeuverIndex:
+          type: integer
+          minimum: 0
+        trafficSampledAt:
+          type: [string, 'null']
+          format: date-time
+        coverage:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+
+    TrafficSegmentProperties:
+      type: object
+      required: [congestion, coverage]
+      properties:
+        speedKph:
+          type: [number, 'null']
+          minimum: 0
+          description: Текущая скорость; `null` — данных нет.
+        freeFlowKph:
+          type: [number, 'null']
+          minimum: 0
+        congestion:
+          type: integer
+          minimum: 0
+          maximum: 4
+          description: '0 — свободно, 1 — плотно, 2 — затруднено, 3 — пробка, 4 — стоит.'
+        coverage:
+          type: number
+          minimum: 0
+          maximum: 1
+        sampledAt:
+          type: [string, 'null']
+          format: date-time
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        roadClass:
+          type: [string, 'null']
+          enum: [motorway, trunk, primary, secondary, tertiary, residential, service, other, null]
+
+    TrafficFeature:
+      type: object
+      required: [type, id, geometry, properties]
+      properties:
+        type:
+          const: Feature
+        id:
+          type: string
+        geometry:
+          $ref: '#/components/schemas/GeoJsonLineString'
+        properties:
+          $ref: '#/components/schemas/TrafficSegmentProperties'
+
+    TrafficFeatureCollection:
+      type: object
+      required: [type, requestId, sampledAt, features]
+      properties:
+        type:
+          const: FeatureCollection
+        requestId:
+          type: string
+        sampledAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+        coverage:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrafficFeature'
+
+    EventProperties:
+      type: object
+      required: [type, severity, validFrom]
+      properties:
+        type:
+          type: string
+          enum: [accident, roadworks, closure, restriction, other]
+        severity:
+          type: integer
+          minimum: 1
+          maximum: 3
+          description: '1 — низкая, 2 — средняя, 3 — высокая.'
+        description:
+          type: [string, 'null']
+        validFrom:
+          type: string
+          format: date-time
+        validTo:
+          type: [string, 'null']
+          format: date-time
+        confidence:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+
+    EventFeature:
+      type: object
+      required: [type, id, geometry, properties]
+      properties:
+        type:
+          const: Feature
+        id:
+          type: string
+        geometry:
+          oneOf:
+            - $ref: '#/components/schemas/GeoJsonPoint'
+            - $ref: '#/components/schemas/GeoJsonLineString'
+        properties:
+          $ref: '#/components/schemas/EventProperties'
+
+    EventFeatureCollection:
+      type: object
+      required: [type, requestId, features]
+      properties:
+        type:
+          const: FeatureCollection
+        requestId:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventFeature'
+
+    SourceStatus:
+      type: object
+      required: [id, state]
+      properties:
+        id:
+          type: string
+          enum: [routes, traffic, events, geocoder]
+        title:
+          type: [string, 'null']
+          description: Готовая подпись для UI; если `null`, клиент использует свой словарь.
+        state:
+          type: string
+          enum: [ok, stale, offline, unknown]
+        lastSuccessAt:
+          type: [string, 'null']
+          format: date-time
+        freshnessSeconds:
+          type: [integer, 'null']
+          minimum: 0
+        coverageRatio:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+        note:
+          type: [string, 'null']
+          description: Безопасное для показа пояснение, без внутренних деталей.
+
+    HealthResponse:
+      type: object
+      required: [requestId, checkedAt, sources]
+      properties:
+        requestId:
+          type: string
+        checkedAt:
+          type: string
+          format: date-time
+        coverageRatio:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 1
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceStatus'
+
+    ErrorResponse:
+      type: object
+      required: [requestId, error]
+      properties:
+        requestId:
+          type: string
+        error:
+          type: object
+          required: [type, message, retryable]
+          properties:
+            type:
+              type: string
+              enum:
+                - bad_request
+                - unauthorized
+                - not_found
+                - validation_failed
+                - rate_limited
+                - internal
+                - upstream_unavailable
+            message:
+              type: string
+            retryable:
+              type: boolean
+            details:
+              type: object
+              additionalProperties: true
+
+  examples:
+    SearchExample:
+      value:
+        requestId: req_01JG7X9K3M
+        results:
+          - id: place_12
+            title: Тверская ул., 15
+            subtitle: Москва, 2,4 км
+            point:
+              type: Point
+              coordinates: [37.618500, 55.760200]
+          - id: place_13
+            title: Парк Горького, главный вход
+            subtitle: Москва, 5,1 км
+            point:
+              type: Point
+              coordinates: [37.603600, 55.731100]
+
+    RouteRequestExample:
+      value:
+        origin:
+          type: Point
+          coordinates: [37.617300, 55.755800]
+        destination:
+          type: Point
+          coordinates: [37.603600, 55.731100]
+        options:
+          avoidTolls: false
+          avoidTraffic: true
+          travelMode: car
+          departureAt: null
+          lang: ru
+          units: metric
+
+    RouteResponseExample:
+      value:
+        requestId: req_01JG7X9K3M
+        routes:
+          - id: rte_01JG7XA1
+            geometry:
+              type: LineString
+              coordinates:
+                - [37.617300, 55.755800]
+                - [37.616900, 55.755400]
+                - [37.616200, 55.754900]
+                - [37.615400, 55.754300]
+                - [37.614700, 55.753700]
+                - [37.613800, 55.753000]
+                - [37.612800, 55.752200]
+                - [37.611700, 55.751300]
+                - [37.610500, 55.750300]
+                - [37.609200, 55.749200]
+                - [37.607500, 55.747200]
+                - [37.605500, 55.744200]
+                - [37.604200, 55.740000]
+                - [37.603600, 55.731100]
+            distanceMeters: 5240.0
+            durationSeconds: 612.0
+            etaAt: '2026-12-07T15:42:00Z'
+            trafficSampledAt: '2026-12-07T15:30:00Z'
+            coverage: 0.87
+            tag: Быстрый
+            maneuvers:
+              - type: depart
+                shapeIndex: 0
+                instruction: Начните движение
+                distanceToNextMeters: 120.0
+              - type: turn_right
+                shapeIndex: 3
+                instruction: Поверните направо на Тверскую улицу
+                distanceToNextMeters: 340.0
+              - type: straight
+                shapeIndex: 6
+                instruction: Продолжайте движение прямо
+                distanceToNextMeters: 900.0
+              - type: turn_left
+                shapeIndex: 9
+                instruction: Поверните налево на Садовое кольцо
+                distanceToNextMeters: 1200.0
+              - type: arrive
+                shapeIndex: 13
+                instruction: Вы прибыли в пункт назначения
+                distanceToNextMeters: null
+        noRouteReason: null
+
+    RouteProgressExample:
+      value:
+        requestId: req_01JG7X9K4N
+        matched:
+          segmentId: seg_8812
+          distanceFromStartM: 1840.0
+          offRouteM: 0.0
+        remainingDistanceM: 4100.0
+        remainingDurationSeconds: 540.0
+        etaAt: '2026-12-07T15:42:00Z'
+        nextManeuverIndex: 2
+        trafficSampledAt: '2026-12-07T15:30:00Z'
+        coverage: 0.87
+
+    TrafficExample:
+      value:
+        type: FeatureCollection
+        requestId: req_01JG7X9K5P
+        sampledAt: '2026-12-07T15:30:00Z'
+        expiresAt: '2026-12-07T15:31:00Z'
+        coverage: 0.82
+        features:
+          - type: Feature
+            id: seg_8812
+            geometry:
+              type: LineString
+              coordinates:
+                - [37.614200, 55.754600]
+                - [37.613000, 55.753200]
+            properties:
+              speedKph: 24.0
+              freeFlowKph: 60.0
+              congestion: 2
+              coverage: 1.0
+              sampledAt: '2026-12-07T15:29:30Z'
+              expiresAt: '2026-12-07T15:31:00Z'
+              roadClass: primary
+          - type: Feature
+            id: seg_8813
+            geometry:
+              type: LineString
+              coordinates:
+                - [37.603700, 55.731300]
+                - [37.604900, 55.733900]
+            properties:
+              speedKph: null
+              freeFlowKph: null
+              congestion: 0
+              coverage: 0.0
+              sampledAt: null
+              expiresAt: null
+              roadClass: secondary
+
+    EventsExample:
+      value:
+        type: FeatureCollection
+        requestId: req_01JG7X9K6Q
+        generatedAt: '2026-12-07T15:30:00Z'
+        features:
+          - type: Feature
+            id: evt_551
+            geometry:
+              type: Point
+              coordinates: [37.617800, 55.758000]
+            properties:
+              type: accident
+              severity: 3
+              description: Столкновение двух автомобилей, занята правая полоса
+              validFrom: '2026-12-07T14:10:00Z'
+              validTo: '2026-12-07T15:30:00Z'
+              confidence: 0.87
+
+    HealthExample:
+      value:
+        requestId: req_01JG7X9K7R
+        checkedAt: '2026-12-07T15:32:10Z'
+        coverageRatio: 0.82
+        sources:
+          - id: routes
+            title: Маршруты
+            state: ok
+            lastSuccessAt: '2026-12-07T15:32:10Z'
+            freshnessSeconds: 12
+            coverageRatio: 0.95
+            note: null
+          - id: traffic
+            title: Пробки
+            state: stale
+            lastSuccessAt: '2026-12-07T15:28:40Z'
+            freshnessSeconds: 210
+            coverageRatio: 0.82
+            note: Данные обновляются реже обычного
+          - id: events
+            title: События
+            state: ok
+            lastSuccessAt: '2026-12-07T15:31:55Z'
+            freshnessSeconds: 15
+            coverageRatio: 0.78
+            note: null
+          - id: geocoder
+            title: Поиск адресов
+            state: ok
+            lastSuccessAt: '2026-12-07T15:32:05Z'
+            freshnessSeconds: 5
+            coverageRatio: null
+            note: null

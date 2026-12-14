@@ -1,0 +1,218 @@
+import logging
+from datetime import datetime, timedelta, timezone
+from math import cos, hypot, radians
+
+import httpx
+from fastapi import APIRouter, Query, Request, Response
+
+from app.config import settings
+from app.models.contract import (
+    Address, EventsResponse, HealthResponse, Language, Point, ReverseResponse,
+    RouteProgressRequest, RouteProgressResponse, RouteRequest, RouteResponse,
+    SearchResponse, SearchResult, SourceStatus, TrafficResponse,
+)
+from app.models.schemas import GeoPoint
+from app.services import live_routes, traffic_fixtures
+from app.services.contract_http import error_response
+from app.services.regional_catalog import active_catalog
+from app.services.sochi_seed import search_places
+
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/v1")
+Bounds = tuple[float, float, float, float]
+CATALOG_LOADED_AT = datetime.now(timezone.utc)
+
+
+def parse_bbox(value: str) -> Bounds:
+    west, south, east, north = map(float, value.split(","))
+    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        raise ValueError("Недопустимая область")
+    return west, south, east, north
+
+
+def contains(bounds: Bounds, point: GeoPoint) -> bool:
+    west, south, east, north = bounds
+    return west <= point.lon <= east and south <= point.lat <= north
+
+
+def invalid(request: Request, message: str):
+    return error_response(request.state.request_id, 422, "validation_failed", message)
+
+
+@router.get("/search", response_model=SearchResponse)
+async def search(
+    request: Request,
+    q: str = Query(max_length=200),
+    bbox: str | None = None,
+    limit: int = Query(10, ge=1, le=20),
+    lang: Language = "ru",
+):
+    catalog = active_catalog()
+    try:
+        bounds = parse_bbox(bbox) if bbox is not None else catalog.bounds
+    except ValueError:
+        return error_response(request.state.request_id, 400, "bad_request", "Некорректный bbox")
+    query = q.strip()
+    if query and len(query) < 2:
+        return error_response(request.state.request_id, 400, "bad_request", "Введите хотя бы два символа")
+    places = search_places(catalog.places, query) if query else []
+    results = [
+        SearchResult(id=place.id, title=place.title, subtitle=place.subtitle, point=Point.from_point(place.location))
+        for place in places
+        if contains(catalog.bounds, place.location) and contains(bounds, place.location)
+    ]
+    return SearchResponse(requestId=request.state.request_id, results=results[:limit])
+
+
+@router.get("/reverse", response_model=ReverseResponse)
+async def reverse(
+    request: Request,
+    lat: float = Query(ge=-90, le=90),
+    lon: float = Query(ge=-180, le=180),
+    lang: Language = "ru",
+):
+    point = GeoPoint(lat=lat, lon=lon)
+    catalog = active_catalog()
+    if not contains(catalog.bounds, point):
+        return invalid(request, f"Точка вне зоны поиска: {catalog.city}")
+    lon_scale = 111_195 * cos(radians(lat))
+
+    def distance(place):
+        return hypot((place.location.lon - lon) * lon_scale, (place.location.lat - lat) * 111_195)
+
+    nearest = min(catalog.places, key=distance)
+    if distance(nearest) <= 50:
+        label = nearest.subtitle or nearest.title
+    elif distance(nearest) <= 1_500:
+        label = f"Рядом: {nearest.title}" if lang == "ru" else f"Near {nearest.title}"
+    else:
+        label = f"{lat:.6f}, {lon:.6f}"
+    return ReverseResponse(
+        requestId=request.state.request_id,
+        point=Point.from_point(point),
+        address=Address(formatted=label, city=catalog.city if lang == "ru" else catalog.city_en),
+    )
+
+
+@router.post("/routes", response_model=RouteResponse)
+async def routes(request: Request, payload: RouteRequest):
+    try:
+        points = [point.to_point() for point in (payload.origin, *payload.waypoints, payload.destination)]
+    except ValueError:
+        return invalid(request, "Координаты выходят за допустимые пределы")
+    catalog = active_catalog()
+    if not all(contains(catalog.bounds, point) for point in points):
+        return RouteResponse(
+            requestId=request.state.request_id, routes=[],
+            noRouteReason=f"Точки вне зоны маршрутизации: {catalog.city}",
+        )
+    departure_at = payload.options.departure_at
+    if departure_at is not None and departure_at.utcoffset() is None:
+        return invalid(request, "Укажите часовой пояс времени отправления")
+    try:
+        results = await live_routes.build_live_routes(points, payload.options)
+    except live_routes.UnsupportedRoutingOptions:
+        return invalid(request, "Для этого профиля маршрутизации настройки недоступны")
+    except (httpx.HTTPError, live_routes.RoutingUnavailable, KeyError, ValueError, TypeError) as exc:
+        live_routes.osrm_online = False
+        logger.warning("Сбой маршрутизации: %s", type(exc).__name__)
+        return error_response(
+            request.state.request_id, 503, "upstream_unavailable", "Построение маршрута временно недоступно", True,
+        )
+    return RouteResponse(
+        requestId=request.state.request_id,
+        routes=results,
+        noRouteReason=None if results else "Маршрут между выбранными точками не найден",
+    )
+
+
+@router.post("/routes/{route_id}/progress", response_model=RouteProgressResponse)
+async def route_progress(request: Request, route_id: str, position: RouteProgressRequest):
+    route = live_routes.get_route(route_id)
+    if route is None:
+        return error_response(request.state.request_id, 404, "not_found", "Маршрут не найден или истёк")
+    return live_routes.match_progress(route, position, request.state.request_id)
+
+
+@router.get("/traffic", response_model=TrafficResponse)
+async def traffic(request: Request, response: Response, bbox: str, zoom: int = Query(ge=8, le=18)):
+    try:
+        bounds = parse_bbox(bbox)
+    except ValueError:
+        return error_response(request.state.request_id, 400, "bad_request", "Некорректный bbox")
+    now = datetime.now(timezone.utc)
+    if traffic_fixtures.enabled():
+        sampled_at, expires_at = traffic_fixtures.window(now)
+        segments = traffic_fixtures.visible_segments(bounds)
+        response.headers["X-Navigator-Traffic-Source"] = "fixture"
+        return TrafficResponse(
+            requestId=request.state.request_id,
+            sampledAt=sampled_at,
+            expiresAt=expires_at,
+            coverage=traffic_fixtures.coverage_for(segments),
+            features=[traffic_fixtures.to_feature(segment, zoom, sampled_at, expires_at) for segment in segments],
+        )
+    return TrafficResponse(
+        requestId=request.state.request_id,
+        sampledAt=now,
+        expiresAt=now + timedelta(seconds=settings.traffic_ttl_seconds),
+        coverage=0,
+        features=[],
+    )
+
+
+@router.get("/events", response_model=EventsResponse)
+async def events(request: Request, bbox: str, at: datetime | None = None):
+    try:
+        parse_bbox(bbox)
+    except ValueError:
+        return error_response(request.state.request_id, 400, "bad_request", "Некорректный bbox")
+    if at is not None and at.utcoffset() is None:
+        return invalid(request, "Укажите часовой пояс времени запроса")
+    return EventsResponse(requestId=request.state.request_id, generatedAt=datetime.now(timezone.utc), features=[])
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health(request: Request):
+    now = datetime.now(timezone.utc)
+    city = active_catalog().city
+    last_route = live_routes.last_success_at
+    if live_routes.osrm_online is None:
+        route_state = "unknown"
+    else:
+        route_state = "ok" if live_routes.osrm_online else "offline"
+    if traffic_fixtures.enabled():
+        sampled_at, expires_at = traffic_fixtures.window(now)
+        traffic_source = SourceStatus(
+            id="traffic",
+            state="stale" if expires_at <= now else "ok",
+            lastSuccessAt=sampled_at,
+            freshnessSeconds=int((now - sampled_at).total_seconds()),
+            coverageRatio=traffic_fixtures.coverage_for(traffic_fixtures.active_segments()),
+            note=f"Тестовые данные пробок: {city}",
+        )
+    else:
+        traffic_source = SourceStatus(id="traffic", state="offline", coverageRatio=0, note="Источник пробок не подключён")
+    return HealthResponse(
+        requestId=request.state.request_id,
+        checkedAt=now,
+        coverageRatio=traffic_source.coverage_ratio or 0,
+        sources=[
+            SourceStatus(
+                id="routes",
+                state=route_state,
+                lastSuccessAt=last_route,
+                freshnessSeconds=int((now - last_route).total_seconds()) if last_route else None,
+                note="Маршруты по дорожной сети без учёта пробок",
+            ),
+            traffic_source,
+            SourceStatus(id="events", state="offline", coverageRatio=0, note="Источник событий не подключён"),
+            SourceStatus(
+                id="geocoder",
+                state="ok",
+                lastSuccessAt=CATALOG_LOADED_AT,
+                note=f"Локальный каталог мест: {city}; адреса доступны около известных точек",
+            ),
+        ],
+    )

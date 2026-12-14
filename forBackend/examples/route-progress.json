@@ -1,0 +1,14 @@
+{
+  "requestId": "req_01JG7X9K4N",
+  "matched": {
+    "segmentId": "seg_8812",
+    "distanceFromStartM": 1840.0,
+    "offRouteM": 0.0
+  },
+  "remainingDistanceM": 4100.0,
+  "remainingDurationSeconds": 540.0,
+  "etaAt": "2026-12-07T15:42:00Z",
+  "nextManeuverIndex": 2,
+  "trafficSampledAt": "2026-12-07T15:30:00Z",
+  "coverage": 0.87
+}

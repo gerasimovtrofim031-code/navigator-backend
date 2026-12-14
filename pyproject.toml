@@ -13,3 +13,6 @@ dependencies = [
 [build-system]
 requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
+# forBackend/ лежит рядом с app/, поэтому автопоиск пакетов ограничен явно.
+[tool.setuptools.packages.find]
+include = ["app*"]

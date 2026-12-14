@@ -1,0 +1,9 @@
+{
+  "requestId": "req_01JG7X9K8S",
+  "error": {
+    "type": "rate_limited",
+    "message": "Too many requests",
+    "retryable": true,
+    "details": { "retryAfterSeconds": 12 }
+  }
+}

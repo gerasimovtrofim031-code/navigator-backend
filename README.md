@@ -1,0 +1,104 @@
+# Navigator Backend — Сочи и Москва
+
+Основной API находится в `/v1`. Он использует GeoJSON `[lon, lat]` и форматы
+из `docs/api/openapi.yaml` клиентского проекта Navigator.
+
+Это отдельный репозиторий: клиент и источник истины по контракту живут в
+соседнем `../frontend/` (`../frontend/docs/api/openapi.yaml`), копия для
+передачи — `forBackend/`.
+
+## Быстрый запуск
+
+```bash
+cd backend
+test -f .env || cp .env.example .env   # проверьте NAVIGATOR_API_KEYS и OSRM_BASE_URL
+chmod +x run.sh start_all.sh
+./run.sh                               # только API, внешний OSRM из .env
+# или
+./start_all.sh                         # локальный OSRM в Docker, если он доступен
+```
+
+Скрипты создают `.venv`, ставят зависимости и запускают `app.main:app` на
+порту `18081` (переопределяется `PORT`, адрес — `HOST`). На Windows —
+`run.bat` и `start_all.bat`. После старта:
+
+- `http://127.0.0.1:18081/` — веб-стенд, только при `APP_ENV=dev`;
+- `http://127.0.0.1:18081/docs` — документация API;
+- `http://127.0.0.1:18081/v1/health` — проверка без ключа.
+
+Для локального OSRM задайте каталог с графом (`OSRM_DIR`, по умолчанию
+`~/osrm-data`), файл графа (`OSRM_GRAPH`, по умолчанию
+`/data/south-fed-district-latest.osrm`) и имя контейнера (`OSRM_CONTAINER`).
+Если Docker недоступен, `start_all.sh` работает как `run.sh` и использует
+`OSRM_BASE_URL` из `.env`: демо-пробки строятся по запасной геометрии, а
+`/v1/routes` вернёт `503 upstream_unavailable`, если внешний OSRM тоже
+недоступен.
+
+## Локальный запуск
+
+```bash
+cd "/home/guarde/code/projects/Navigator/backend"
+python3 -m venv /tmp/opencode/navigator-backend-venv
+/tmp/opencode/navigator-backend-venv/bin/python -m pip install .
+```
+
+Запускайте один регион за раз на порту `18081`. Для ручной проверки используется
+публичный автомобильный OSRM. Для локального OSRM замените `OSRM_BASE_URL` на
+`http://127.0.0.1:5000` и используйте граф выбранного региона.
+
+**Сочи** — Морской порт Сочи → Ж/Д вокзал Сочи:
+
+```bash
+APP_ENV=dev NAVIGATOR_TEST_REGION=sochi TRAFFIC_FIXTURE_MODE=fresh \
+  NAVIGATOR_API_KEYS=local-smoke OSRM_BASE_URL=https://routing.openstreetmap.de/routed-car \
+  /tmp/opencode/navigator-backend-venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18081
+```
+
+**Москва** — Белорусский вокзал → Парк Горького:
+
+```bash
+APP_ENV=dev NAVIGATOR_TEST_REGION=moscow TRAFFIC_FIXTURE_MODE=fresh \
+  NAVIGATOR_API_KEYS=local-smoke OSRM_BASE_URL=https://routing.openstreetmap.de/routed-car \
+  /tmp/opencode/navigator-backend-venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18081
+```
+
+Без `NAVIGATOR_TEST_REGION` выбирается Сочи. Вне `APP_ENV=dev` переключение
+региона и тестовые каталоги отключены; работает прежний каталог Сочи.
+Координаты тестовых мест и дорожная геометрия — данные OpenStreetMap
+(© OpenStreetMap contributors).
+
+`OSRM_WALK_BASE_URL` и `OSRM_BIKE_BASE_URL` опциональны и должны обслуживать
+соответствующие профили.
+`NAVIGATOR_API_KEYS` принимает список ключей через запятую. `/v1/health` доступен
+без ключа; остальные запросы требуют `X-Api-Key`.
+
+Для Android-эмулятора или телефона с подключением через ADB: `adb reverse tcp:18081 tcp:18081`, затем укажите
+`navigator.api.baseUrl=http://127.0.0.1:18081/v1/` и
+`navigator.api.key=local-smoke` в параметрах debug-сборки.
+
+Поиск `/v1` работает по каталогу выбранного города. ETA рассчитывается по
+времени OSRM без пробок. Если маршрута нет, `/v1/routes` возвращает `200` с
+пустым списком; если OSRM недоступен — `503 upstream_unavailable`. Кэш
+маршрутов и лимиты запросов хранятся в памяти одного процесса. Отдельное
+веб-демо Сочи использует `/demo` и доступно только при `APP_ENV=dev`.
+
+Проверки API: `/tmp/opencode/navigator-backend-venv/bin/python -m unittest -v test_contract`.
+
+## Тестовые пробки
+
+В режиме `fresh` запрос `GET /v1/traffic` с `zoom=15` и тестовым ключом вернёт
+шесть сегментов вдоль контрольного маршрута выбранного города:
+
+| Регион | `bbox` |
+| --- | --- |
+| Сочи | `39.70,43.57,39.75,43.60` |
+| Москва | `37.55,55.72,37.63,55.79` |
+
+В каждом городе есть заторы `0–4` и отдельный участок без измерений
+(`speedKph: null`, `coverage: 0`). Покрытие в ответе — среднее по сегментам,
+пересекающим `bbox`. `/v1/health` помечает источник как тестовый; у ответа
+`/v1/traffic` есть заголовок `X-Navigator-Traffic-Source: fixture`.
+
+`TRAFFIC_FIXTURE_MODE=stale` возвращает те же сегменты с истёкшим `expiresAt`,
+`off` (по умолчанию) выключает тестовый источник. За пределами `APP_ENV=dev`
+режим тестовых пробок игнорируется.

@@ -6,7 +6,7 @@ from app.services.osrm_router import fetch_osrm_routes
 from app.services.sochi_seed import build_sample_routes
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/v1", tags=["routes"])
+router = APIRouter(prefix="/demo", tags=["routes"])
 
 
 @router.post("/routes", response_model=RoutesResponse)

@@ -3,7 +3,7 @@ from app.config import settings
 from app.models.schemas import HealthResponse
 from app.services.sochi_seed import store
 
-router = APIRouter(prefix="/v1", tags=["health"])
+router = APIRouter(prefix="/demo", tags=["health"])
 
 
 @router.get("/health", response_model=HealthResponse)

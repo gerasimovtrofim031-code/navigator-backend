@@ -1,19 +1,23 @@
-# Виртуальное окружение и кэш Python
-.venv/
-venv/
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
 *.egg-info/
+build/
+dist/
 .pytest_cache/
+.mypy_cache/
 .ruff_cache/
 
-# Переменные окружения и секреты
+# Виртуальные окружения
+.venv/
+venv/
+
+# Локальная конфигурация и секреты
 .env
 .env.*
 !.env.example
 
-# Локальные данные и карты
+# Локальные данные и карты OSRM
 *.osm.pbf
 *.osrm*
 osrm-data/

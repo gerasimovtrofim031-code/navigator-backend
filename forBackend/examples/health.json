@@ -1,0 +1,43 @@
+{
+  "requestId": "req_01JG7X9K7R",
+  "checkedAt": "2026-12-07T15:32:10Z",
+  "coverageRatio": 0.82,
+  "sources": [
+    {
+      "id": "routes",
+      "title": "Маршруты",
+      "state": "ok",
+      "lastSuccessAt": "2026-12-07T15:32:10Z",
+      "freshnessSeconds": 12,
+      "coverageRatio": 0.95,
+      "note": null
+    },
+    {
+      "id": "traffic",
+      "title": "Пробки",
+      "state": "stale",
+      "lastSuccessAt": "2026-12-07T15:28:40Z",
+      "freshnessSeconds": 210,
+      "coverageRatio": 0.82,
+      "note": "Данные обновляются реже обычного"
+    },
+    {
+      "id": "events",
+      "title": "События",
+      "state": "ok",
+      "lastSuccessAt": "2026-12-07T15:31:55Z",
+      "freshnessSeconds": 15,
+      "coverageRatio": 0.78,
+      "note": null
+    },
+    {
+      "id": "geocoder",
+      "title": "Поиск адресов",
+      "state": "ok",
+      "lastSuccessAt": "2026-12-07T15:32:05Z",
+      "freshnessSeconds": 5,
+      "coverageRatio": null,
+      "note": null
+    }
+  ]
+}

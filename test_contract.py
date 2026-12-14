@@ -1,0 +1,302 @@
+import unittest
+from datetime import datetime
+from os import environ
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.config import Settings, settings
+from app.models.schemas import GeoPoint
+from app.services import sochi_seed
+from app.services.contract_http import buckets
+from app.services.live_routes import stored_routes
+
+
+PORT = {"type": "Point", "coordinates": [39.718641, 43.581127]}
+STATION = {"type": "Point", "coordinates": [39.728483, 43.591286]}
+REQUEST = {"origin": PORT, "destination": STATION}
+BOUNDS = "39.55,43.35,40.35,43.85"
+MOSCOW_BOUNDS = "37.55,55.72,37.63,55.79"
+
+
+def osrm_step(kind, coordinates, distance, modifier=None):
+    return {
+        "maneuver": {"type": kind, "modifier": modifier},
+        "geometry": {"type": "LineString", "coordinates": coordinates},
+        "distance": distance,
+    }
+
+
+TURN = [39.725, 43.584]
+OSRM_ROUTE = {
+    "code": "Ok",
+    "routes": [{
+        "legs": [{"steps": [
+            osrm_step("depart", [PORT["coordinates"], TURN], 800),
+            osrm_step("turn", [TURN, STATION["coordinates"]], 1000, "left"),
+            osrm_step("arrive", [STATION["coordinates"]] * 2, 0),
+        ]}],
+        "distance": 1800,
+        "duration": 300,
+    }],
+}
+
+
+class ContractTest(unittest.TestCase):
+    def setUp(self):
+        regional_settings = patch.multiple(settings, app_env="dev", navigator_test_region="sochi", traffic_fixture_mode="off")
+        regional_settings.start()
+        self.addCleanup(regional_settings.stop)
+        self.addCleanup(buckets.clear)
+        self.addCleanup(stored_routes.clear)
+        keys = patch("app.main.api_keys", {"test-key"})
+        keys.start()
+        self.addCleanup(keys.stop)
+        self.client = TestClient(app, headers={"X-Api-Key": "test-key", "X-Request-Id": "test-request"})
+        self.addCleanup(self.client.close)
+
+    def test_health_and_authentication(self):
+        with TestClient(app) as anonymous:
+            health = anonymous.get("/v1/health")
+            self.assertEqual(200, health.status_code)
+            self.assertEqual({"routes", "traffic", "events", "geocoder"}, {source["id"] for source in health.json()["sources"]})
+            unauthorized = anonymous.get("/v1/search", params={"q": "Сочи"})
+            self.assertEqual(401, unauthorized.status_code)
+            self.assertEqual("unauthorized", unauthorized.json()["error"]["type"])
+            self.assertEqual(unauthorized.headers["X-Request-Id"], unauthorized.json()["requestId"])
+
+    def test_search_returns_geojson_and_respects_bounds(self):
+        result = self.client.get("/v1/search", params={"q": "Сочи", "limit": 1}).json()
+        self.assertEqual("test-request", result["requestId"])
+        self.assertEqual(1, len(result["results"]))
+        self.assertEqual(STATION, result["results"][0]["point"])
+        for params in ({"q": "  "}, {"q": "Сочи", "bbox": "0,0,1,1"}):
+            self.assertEqual([], self.client.get("/v1/search", params=params).json()["results"])
+
+    def test_reverse_labels_known_place(self):
+        lon, lat = PORT["coordinates"]
+        response = self.client.get("/v1/reverse", params={"lon": lon, "lat": lat})
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(PORT, response.json()["point"])
+        self.assertIn("Войкова", response.json()["address"]["formatted"])
+
+    def test_default_region_and_moscow_only_in_dev(self):
+        with patch.dict(environ, {}, clear=True):
+            self.assertEqual("sochi", Settings(_env_file=None).active_region)
+        with patch.dict(environ, {"APP_ENV": "dev", "NAVIGATOR_TEST_REGION": "moscow"}, clear=True):
+            self.assertEqual("moscow", Settings(_env_file=None).active_region)
+        with patch.multiple(settings, app_env="staging", navigator_test_region="moscow", traffic_fixture_mode="fresh"):
+            self.assertEqual([], self.client.get("/v1/search", params={"q": "Белорусский вокзал"}).json()["results"])
+            self.assertEqual([], self.client.get("/v1/search", params={"q": "Зимний театр"}).json()["results"])
+            sochi = self.client.get("/v1/search", params={"q": "вокзал сочи"}).json()["results"]
+            self.assertEqual("sochi-station", sochi[0]["id"])
+            response = self.client.get("/v1/traffic", params={"bbox": MOSCOW_BOUNDS, "zoom": 15})
+            self.assertNotIn("X-Navigator-Traffic-Source", response.headers)
+            self.assertEqual([], response.json()["features"])
+
+    def test_moscow_search_reverse_and_route_bounds(self):
+        with patch.object(settings, "navigator_test_region", "moscow"):
+            origin, destination = [
+                self.client.get("/v1/search", params={"q": title}).json()["results"][0]
+                for title in ("Белорусский вокзал", "Парк Горького")
+            ]
+            self.assertEqual("moscow-belorussky-station", origin["id"])
+            self.assertEqual("moscow-gorky-park", destination["id"])
+            self.assertEqual([], self.client.get(
+                "/v1/search", params={"q": "Белорусский вокзал", "bbox": BOUNDS},
+            ).json()["results"])
+            self.assertEqual([], self.client.get("/v1/search", params={"q": "Морской порт Сочи"}).json()["results"])
+            lon, lat = origin["point"]["coordinates"]
+            address = self.client.get("/v1/reverse", params={"lon": lon, "lat": lat}).json()["address"]
+            self.assertEqual("Москва", address["city"])
+            self.assertIn("Тверская Застава", address["formatted"])
+            lon, lat = PORT["coordinates"]
+            self.assertEqual(422, self.client.get("/v1/reverse", params={"lon": lon, "lat": lat}).status_code)
+            with patch("app.services.live_routes.request_osrm_route", return_value={"code": "NoRoute"}) as osrm:
+                response = self.client.post("/v1/routes", json={
+                    "origin": origin["point"], "destination": destination["point"], "waypoints": [PORT],
+                })
+                self.assertEqual(200, response.status_code)
+                self.assertEqual([], response.json()["routes"])
+                self.assertIn("Москва", response.json()["noRouteReason"])
+                osrm.assert_not_called()
+                response = self.client.post("/v1/routes", json={
+                    "origin": origin["point"], "destination": destination["point"],
+                })
+                self.assertEqual(200, response.status_code)
+                osrm.assert_called_once()
+
+    def test_route_and_progress(self):
+        with patch("app.services.live_routes.request_osrm_route", return_value=OSRM_ROUTE):
+            response = self.client.post("/v1/routes", json=REQUEST)
+        self.assertEqual(200, response.status_code)
+        route = response.json()["routes"][0]
+        self.assertEqual([PORT["coordinates"], TURN, STATION["coordinates"]], route["geometry"]["coordinates"])
+        self.assertEqual([0, 1, 2], [maneuver["shapeIndex"] for maneuver in route["maneuvers"]])
+        self.assertEqual("turn_left", route["maneuvers"][1]["type"])
+
+        endpoint = f"/v1/routes/{route['id']}/progress"
+        progress = self.client.post(endpoint, json={"lon": TURN[0], "lat": TURN[1]}).json()
+        self.assertAlmostEqual(0, progress["matched"]["offRouteM"])
+        self.assertEqual(2, progress["nextManeuverIndex"])
+        self.assertLess(progress["remainingDistanceM"], route["distanceMeters"])
+        with patch("app.services.live_routes.monotonic", return_value=float("inf")):
+            self.assertEqual(404, self.client.post(endpoint, json={"lon": TURN[0], "lat": TURN[1]}).status_code)
+
+    def test_no_route_and_outage_are_distinct(self):
+        with patch("app.services.live_routes.request_osrm_route", return_value={"code": "NoRoute"}):
+            no_route = self.client.post("/v1/routes", json=REQUEST)
+        self.assertEqual(200, no_route.status_code)
+        self.assertEqual([], no_route.json()["routes"])
+        self.assertTrue(no_route.json()["noRouteReason"])
+
+        with patch("app.services.live_routes.request_osrm_route", side_effect=httpx.ConnectError("offline")):
+            outage = self.client.post("/v1/routes", json=REQUEST)
+        self.assertEqual(503, outage.status_code)
+        self.assertEqual("upstream_unavailable", outage.json()["error"]["type"])
+        self.assertTrue(outage.json()["error"]["retryable"])
+
+    def test_no_synthetic_traffic_or_events(self):
+        with patch.object(settings, "traffic_fixture_mode", "off"):
+            traffic = self.client.get("/v1/traffic", params={"bbox": BOUNDS, "zoom": 15}).json()
+        self.assertEqual(("FeatureCollection", 0, []), (traffic["type"], traffic["coverage"], traffic["features"]))
+        events = self.client.get("/v1/events", params={"bbox": BOUNDS}).json()
+        self.assertEqual(("FeatureCollection", []), (events["type"], events["features"]))
+
+    def test_traffic_fixture_covers_all_levels_and_unknown_speed(self):
+        with patch.multiple(settings, app_env="dev", traffic_fixture_mode="fresh"):
+            response = self.client.get("/v1/traffic", params={"bbox": BOUNDS, "zoom": 15})
+            status = self.client.get("/v1/health").json()
+        self.assertEqual("fixture", response.headers["X-Navigator-Traffic-Source"])
+        data = response.json()
+        properties = [feature["properties"] for feature in data["features"]]
+        self.assertEqual(set(range(5)), {item["congestion"] for item in properties if item["coverage"]})
+        self.assertTrue(any(item["speedKph"] == 0 and item["coverage"] > 0 for item in properties))
+        self.assertTrue(any(item["speedKph"] is None and item["coverage"] == 0 for item in properties))
+        self.assertEqual(0.79, data["coverage"])
+        self.assertEqual(data["coverage"], status["coverageRatio"])
+
+    def test_traffic_fixture_filters_bbox_and_generalizes_at_low_zoom(self):
+        with patch.multiple(settings, app_env="dev", traffic_fixture_mode="fresh"):
+            # Маленький bbox пересекает линию у морпорта, не включая её вершины.
+            nearby = self.client.get(
+                "/v1/traffic", params={"bbox": "39.71959,43.58100,39.71961,43.58103", "zoom": 8},
+            ).json()
+            outside = self.client.get("/v1/traffic", params={"bbox": "0,0,1,1", "zoom": 15}).json()
+        self.assertEqual(["fixture-seaport"], [feature["id"] for feature in nearby["features"]])
+        self.assertEqual(2, len(nearby["features"][0]["geometry"]["coordinates"]))
+        self.assertEqual((0, []), (outside["coverage"], outside["features"]))
+
+    def test_traffic_selects_only_active_region(self):
+        for region, active, inactive in (("moscow", MOSCOW_BOUNDS, BOUNDS), ("sochi", BOUNDS, MOSCOW_BOUNDS)):
+            with self.subTest(region=region), patch.multiple(
+                settings, navigator_test_region=region, traffic_fixture_mode="stale",
+            ):
+                response = self.client.get("/v1/traffic", params={"bbox": active, "zoom": 15})
+                self.assertEqual("fixture", response.headers["X-Navigator-Traffic-Source"])
+                data = response.json()
+                properties = [feature["properties"] for feature in data["features"]]
+                self.assertEqual(set(range(5)), {item["congestion"] for item in properties if item["coverage"]})
+                self.assertTrue(any(item["speedKph"] is None and item["coverage"] == 0 for item in properties))
+                health = self.client.get("/v1/health").json()
+                self.assertLess(datetime.fromisoformat(data["expiresAt"]), datetime.fromisoformat(health["checkedAt"]))
+                outside = self.client.get("/v1/traffic", params={"bbox": inactive, "zoom": 15}).json()
+                self.assertEqual((0, []), (outside["coverage"], outside["features"]))
+
+    def test_stale_fixture_has_expired_and_is_disabled_outside_dev(self):
+        with patch.multiple(settings, app_env="dev", traffic_fixture_mode="stale"):
+            data = self.client.get("/v1/traffic", params={"bbox": BOUNDS, "zoom": 15}).json()
+            health = self.client.get("/v1/health").json()
+        self.assertTrue(data["features"])
+        self.assertLess(datetime.fromisoformat(data["expiresAt"]), datetime.fromisoformat(health["checkedAt"]))
+        self.assertEqual("stale", next(source for source in health["sources"] if source["id"] == "traffic")["state"])
+        with patch.multiple(settings, app_env="staging", traffic_fixture_mode="stale"):
+            response = self.client.get("/v1/traffic", params={"bbox": BOUNDS, "zoom": 15})
+        self.assertNotIn("X-Navigator-Traffic-Source", response.headers)
+        self.assertEqual([], response.json()["features"])
+
+    def test_rate_limit_returns_retry_after(self):
+        with patch("app.services.contract_http.monotonic", return_value=100):
+            for _ in range(3):
+                self.assertEqual(200, self.client.get("/v1/health").status_code)
+            limited = self.client.get("/v1/health")
+        self.assertEqual(429, limited.status_code)
+        self.assertEqual("rate_limited", limited.json()["error"]["type"])
+        self.assertGreater(int(limited.headers["Retry-After"]), 0)
+
+    def test_demo_mounted_only_in_dev(self):
+        code = (
+            "from fastapi.testclient import TestClient\n"
+            "from app.main import app\n"
+            "client = TestClient(app)\n"
+            "print(client.get('/').status_code, client.get('/demo/health').status_code,"
+            " client.get('/v1/health').status_code)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=Path(__file__).parent,
+            env={**environ, "APP_ENV": "staging"},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual("404 404 200", result.stdout.strip(), result.stderr)
+
+    def test_demo_reverse_has_distance_and_health_coverage(self):
+        lon, lat = PORT["coordinates"]
+        place = self.client.get("/demo/reverse", params={"lon": lon, "lat": lat}).json()
+        self.assertIn("Рядом с", place["title"])
+        self.assertIn("км", place["title"])
+        health = self.client.get("/demo/health")
+        self.assertEqual(200, health.status_code)
+        self.assertEqual(0.67, health.json()["dataSource"]["coverageRatio"])
+
+    def test_demo_traffic_snaps_and_falls_back(self):
+        self.addCleanup(sochi_seed._snapped_geometry.clear)
+        self.addCleanup(sochi_seed._snap_retry_at.clear)
+        snapped = [GeoPoint(lat=43.0, lon=39.0), GeoPoint(lat=43.1, lon=39.1)]
+        with patch("app.services.sochi_seed.snap_points_to_road", new=AsyncMock(return_value=snapped)) as osrm:
+            data = self.client.get("/demo/traffic").json()
+        self.assertEqual(
+            [{"lat": 43.0, "lon": 39.0}, {"lat": 43.1, "lon": 39.1}],
+            data["segments"][0]["geometry"],
+        )
+        self.assertEqual(3, osrm.await_count)
+
+        with patch("app.services.sochi_seed.snap_points_to_road", new=AsyncMock(return_value=snapped)) as cached:
+            self.client.get("/demo/traffic")
+        cached.assert_not_called()
+
+        sochi_seed._snapped_geometry.clear()
+        sochi_seed._snap_retry_at.clear()
+        with patch(
+            "app.services.sochi_seed.snap_points_to_road",
+            new=AsyncMock(side_effect=httpx.ConnectError("offline")),
+        ):
+            fallback = self.client.get("/demo/traffic").json()
+        self.assertEqual(3, len(fallback["segments"][0]["geometry"]))
+        self.assertEqual(2, len(fallback["segments"][1]["geometry"]))
+
+    def test_demo_web_stand_has_map_controls(self):
+        page = self.client.get("/")
+        self.assertEqual(200, page.status_code)
+        for marker in (
+            "btn-mode-start", "btn-mode-dest", "start-lat", "start-lon",
+            "dest-lat", "dest-lon", "applyPreset", "/demo/routes", "simulate-stale",
+        ):
+            self.assertIn(marker, page.text)
+        self.assertNotIn("'/v1/", page.text)
+
+    def test_demo_sample_route_uses_haversine_distance(self):
+        route = sochi_seed.build_sample_routes(
+            GeoPoint(lat=43.581127, lon=39.718641),
+            GeoPoint(lat=43.591286, lon=39.728483),
+        )[0]
+        self.assertGreater(route.distance_meters, 100)
+        self.assertLess(route.distance_meters, 5_000)
+        self.assertAlmostEqual(route.duration_seconds, route.distance_meters / 12.0, delta=0.2)

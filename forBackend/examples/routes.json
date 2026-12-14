@@ -1,0 +1,110 @@
+{
+  "requestId": "req_01JG7X9K3M",
+  "routes": [
+    {
+      "id": "rte_01JG7XA1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [37.6173, 55.7558],
+          [37.6169, 55.7554],
+          [37.6162, 55.7549],
+          [37.6154, 55.7543],
+          [37.6147, 55.7537],
+          [37.6138, 55.753],
+          [37.6128, 55.7522],
+          [37.6117, 55.7513],
+          [37.6105, 55.7503],
+          [37.6092, 55.7492],
+          [37.6075, 55.7472],
+          [37.6055, 55.7442],
+          [37.6042, 55.74],
+          [37.6036, 55.7311]
+        ]
+      },
+      "distanceMeters": 5240.0,
+      "durationSeconds": 612.0,
+      "etaAt": "2026-12-07T15:42:00Z",
+      "trafficSampledAt": "2026-12-07T15:30:00Z",
+      "coverage": 0.87,
+      "tag": "Быстрый",
+      "maneuvers": [
+        {
+          "type": "depart",
+          "shapeIndex": 0,
+          "instruction": "Начните движение",
+          "distanceToNextMeters": 120.0
+        },
+        {
+          "type": "turn_right",
+          "shapeIndex": 3,
+          "instruction": "Поверните направо на Тверскую улицу",
+          "distanceToNextMeters": 340.0
+        },
+        {
+          "type": "straight",
+          "shapeIndex": 6,
+          "instruction": "Продолжайте движение прямо",
+          "distanceToNextMeters": 900.0
+        },
+        {
+          "type": "turn_left",
+          "shapeIndex": 9,
+          "instruction": "Поверните налево на Садовое кольцо",
+          "distanceToNextMeters": 1200.0
+        },
+        {
+          "type": "arrive",
+          "shapeIndex": 13,
+          "instruction": "Вы прибыли в пункт назначения",
+          "distanceToNextMeters": null
+        }
+      ]
+    },
+    {
+      "id": "rte_01JG7XA2",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [37.6173, 55.7558],
+          [37.6158, 55.7551],
+          [37.6141, 55.7541],
+          [37.6124, 55.7531],
+          [37.6108, 55.7519],
+          [37.6091, 55.7507],
+          [37.6074, 55.7495],
+          [37.6057, 55.7481],
+          [37.6044, 55.7456],
+          [37.6036, 55.7311]
+        ]
+      },
+      "distanceMeters": 5610.0,
+      "durationSeconds": 648.0,
+      "etaAt": "2026-12-07T15:43:00Z",
+      "trafficSampledAt": "2026-12-07T15:30:00Z",
+      "coverage": 0.87,
+      "tag": "Спокойный",
+      "maneuvers": [
+        {
+          "type": "depart",
+          "shapeIndex": 0,
+          "instruction": "Начните движение",
+          "distanceToNextMeters": 210.0
+        },
+        {
+          "type": "turn_right",
+          "shapeIndex": 4,
+          "instruction": "Поверните направо на Садовое кольцо",
+          "distanceToNextMeters": 1500.0
+        },
+        {
+          "type": "arrive",
+          "shapeIndex": 9,
+          "instruction": "Вы прибыли в пункт назначения",
+          "distanceToNextMeters": null
+        }
+      ]
+    }
+  ],
+  "noRouteReason": null
+}
