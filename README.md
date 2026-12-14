@@ -9,30 +9,45 @@
 
 ## Быстрый запуск
 
+Скрипты разделены по платформам: `scripts/unix/` для Linux и macOS,
+`scripts/windows/` для Windows. Оба набора работают из корня проекта и
+запускают API на порту `18081` (переопределяется `PORT`, адрес — `HOST`).
+
+**Linux / macOS:**
+
 ```bash
 cd backend
 test -f .env || cp .env.example .env   # проверьте NAVIGATOR_API_KEYS и OSRM_BASE_URL
-chmod +x run.sh start_all.sh
-./run.sh                               # только API, внешний OSRM из .env
+chmod +x scripts/unix/run.sh scripts/unix/start_all.sh
+./scripts/unix/run.sh                  # только API, внешний OSRM из .env
 # или
-./start_all.sh                         # локальный OSRM в Docker, если он доступен
+./scripts/unix/start_all.sh            # локальный OSRM в Docker, если он доступен
 ```
 
-Скрипты создают `.venv`, ставят зависимости и запускают `app.main:app` на
-порту `18081` (переопределяется `PORT`, адрес — `HOST`). На Windows —
-`run.bat` и `start_all.bat`. После старта:
+**Windows (cmd или двойной клик):**
+
+```bat
+cd backend
+if not exist .env copy .env.example .env
+scripts\windows\run.bat
+rem или
+scripts\windows\start_all.bat
+```
+
+Скрипты создают `.venv`, ставят зависимости и запускают `app.main:app`.
+После старта:
 
 - `http://127.0.0.1:18081/` — веб-стенд, только при `APP_ENV=dev`;
 - `http://127.0.0.1:18081/docs` — документация API;
 - `http://127.0.0.1:18081/v1/health` — проверка без ключа.
 
 Для локального OSRM задайте каталог с графом (`OSRM_DIR`, по умолчанию
-`~/osrm-data`), файл графа (`OSRM_GRAPH`, по умолчанию
-`/data/south-fed-district-latest.osrm`) и имя контейнера (`OSRM_CONTAINER`).
-Если Docker недоступен, `start_all.sh` работает как `run.sh` и использует
-`OSRM_BASE_URL` из `.env`: демо-пробки строятся по запасной геометрии, а
-`/v1/routes` вернёт `503 upstream_unavailable`, если внешний OSRM тоже
-недоступен.
+`~/osrm-data`; на Windows — `%USERPROFILE%\osrm-data`), файл графа
+(`OSRM_GRAPH`, по умолчанию `/data/south-fed-district-latest.osrm`) и имя
+контейнера (`OSRM_CONTAINER`). Если Docker недоступен, `start_all` работает
+как `run` и использует `OSRM_BASE_URL` из `.env`: демо-пробки строятся по
+запасной геометрии, а `/v1/routes` вернёт `503 upstream_unavailable`, если
+внешний OSRM тоже недоступен.
 
 ## Локальный запуск
 

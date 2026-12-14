@@ -1,7 +1,7 @@
 @echo off
 rem Запуск локального OSRM в Docker (если он доступен) и API поверх него.
 setlocal EnableDelayedExpansion
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 
 if "%PORT%"=="" set PORT=18081
 if "%HOST%"=="" set HOST=127.0.0.1

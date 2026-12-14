@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Запуск API без локального OSRM: поднимает только FastAPI.
 set -e
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../.."
 
 PORT="${PORT:-18081}"
 HOST="${HOST:-127.0.0.1}"
