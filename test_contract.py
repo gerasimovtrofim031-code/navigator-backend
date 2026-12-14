@@ -1,4 +1,6 @@
 import unittest
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 from os import environ
 from pathlib import Path
@@ -16,6 +18,7 @@ from app.models.schemas import GeoPoint
 from app.services import sochi_seed
 from app.services.contract_http import buckets
 from app.services.live_routes import stored_routes
+from deploy.osrm.index import build
 
 
 PORT = {"type": "Point", "coordinates": [39.718641, 43.581127]}
@@ -112,6 +115,30 @@ class ContractTest(unittest.TestCase):
             self.assertEqual("Москва", point["address"]["city"])
             self.assertNotIn("Белорусский", point["address"]["formatted"])
             self.assertEqual(422, self.client.get("/v1/reverse?lon=39.72&lat=43.58").status_code)
+
+    def test_moscow_address_index(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "places.sqlite3"
+            with closing(sqlite3.connect(path)) as db, db:
+                build(db, [
+                    {"id": f"n{i}", "geometry": {"type": "Point", "coordinates": [37.61 + i * .01, 55.75]},
+                     "properties": {"addr:street": "Тестовая улица", "addr:housenumber": number,
+                                    "name": "Кофейня Ёжик", "amenity": "cafe"}}
+                    for i, number in enumerate(("15 к2", "15 к20"))
+                ])
+            with patch.multiple(settings, app_env="staging-moscow", geocoder_db_path=str(path)):
+                def search(q, **params):
+                    return self.client.get("/v1/search", params={"q": q, **params}).json()["results"]
+
+                result = search("Москва, Тестовая ул., д. 15 корпус 2")
+                self.assertEqual(["n0"], [entry["id"] for entry in result])
+                self.assertEqual(1, len(search("кофейня еж", limit=1)))
+                self.assertEqual([], search("ежик", bbox="37,55,37.5,55.5"))
+                self.assertEqual([], search("несуществующее"))
+                address = self.client.get("/v1/reverse?lon=37.6101&lat=55.75").json()["address"]
+                self.assertEqual("Тестовая улица, 15 к2", address["formatted"])
+                unknown = self.client.get("/v1/reverse?lon=37.7&lat=55.75").json()["address"]
+                self.assertEqual("55.750000, 37.700000", unknown["formatted"])
 
     def test_moscow_search_reverse_and_route_bounds(self):
         with patch.object(settings, "navigator_test_region", "moscow"):

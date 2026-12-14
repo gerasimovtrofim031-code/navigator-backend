@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     osrm_timeout_seconds: float = 5.0
     navigator_api_keys: str = ""
     route_db_path: str | None = None
+    geocoder_db_path: str | None = None
 
     @property
     def active_region(self) -> Literal["sochi", "moscow"]:

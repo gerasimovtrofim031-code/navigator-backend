@@ -12,7 +12,7 @@ from app.models.contract import (
     SearchResponse, SearchResult, SourceStatus, TrafficResponse,
 )
 from app.models.schemas import GeoPoint
-from app.services import live_routes, traffic_fixtures
+from app.services import geocoder, live_routes, traffic_fixtures
 from app.services.contract_http import error_response
 from app.services.regional_catalog import active_catalog
 from app.services.sochi_seed import search_places
@@ -41,7 +41,7 @@ def invalid(request: Request, message: str):
 
 
 @router.get("/search", response_model=SearchResponse)
-async def search(
+def search(
     request: Request,
     q: str = Query(max_length=200),
     bbox: str | None = None,
@@ -56,6 +56,8 @@ async def search(
     query = q.strip()
     if query and len(query) < 2:
         return error_response(request.state.request_id, 400, "bad_request", "Введите хотя бы два символа")
+    if path := geocoder.database():
+        return SearchResponse(requestId=request.state.request_id, results=geocoder.search(path, query, bounds, limit))
     places = search_places(catalog.places, query) if query else []
     results = [
         SearchResult(id=place.id, title=place.title, subtitle=place.subtitle, point=Point.from_point(place.location))
@@ -66,7 +68,7 @@ async def search(
 
 
 @router.get("/reverse", response_model=ReverseResponse)
-async def reverse(
+def reverse(
     request: Request,
     lat: float = Query(ge=-90, le=90),
     lon: float = Query(ge=-180, le=180),
@@ -76,6 +78,12 @@ async def reverse(
     catalog = active_catalog()
     if not contains(catalog.bounds, point):
         return invalid(request, f"Точка вне зоны поиска: {catalog.city}")
+    if path := geocoder.database():
+        label = geocoder.reverse(path, point) or f"{lat:.6f}, {lon:.6f}"
+        return ReverseResponse(
+            requestId=request.state.request_id, point=Point.from_point(point),
+            address=Address(formatted=label, city=catalog.city if lang == "ru" else catalog.city_en),
+        )
     lon_scale = 111_195 * cos(radians(lat))
 
     def distance(place):
@@ -174,10 +182,11 @@ async def events(request: Request, bbox: str, at: datetime | None = None):
 
 
 @router.get("/health", response_model=HealthResponse)
-async def health(request: Request):
+def health(request: Request):
     now = datetime.now(timezone.utc)
     catalog = active_catalog()
     city = catalog.city
+    index = geocoder.database()
     last_route = live_routes.last_success_at
     if live_routes.osrm_online is None:
         route_state = "unknown"
@@ -215,6 +224,9 @@ async def health(request: Request):
                 lastSuccessAt=CATALOG_LOADED_AT,
                 note=f"Локальный каталог мест: {city}; адреса доступны около известных точек",
             ) if catalog.places else SourceStatus(
+                id="geocoder", state="ok", lastSuccessAt=datetime.fromtimestamp(index.stat().st_mtime, timezone.utc),
+                note=f"Адреса и организации OpenStreetMap: {city}",
+            ) if index and index.is_file() else SourceStatus(
                 id="geocoder", state="offline", note=f"Геокодер не подключён: {city}",
             ),
         ],

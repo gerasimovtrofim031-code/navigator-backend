@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      GEOCODER_DB_PATH: /srv/places.sqlite3
+    volumes:
+      - type: bind
+        source: ${STAGING_GRAPH_DIR:?Set STAGING_GRAPH_DIR}/places.sqlite3
+        target: /srv/places.sqlite3
+        read_only: true
+        bind:
+          create_host_path: false
