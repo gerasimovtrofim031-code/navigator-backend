@@ -1,0 +1,8 @@
+{$STAGING_DOMAIN} {
+	handle /v1/* {
+		reverse_proxy api:18081
+	}
+	handle {
+		respond 404
+	}
+}

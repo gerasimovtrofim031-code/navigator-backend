@@ -81,10 +81,10 @@ async def reverse(
     def distance(place):
         return hypot((place.location.lon - lon) * lon_scale, (place.location.lat - lat) * 111_195)
 
-    nearest = min(catalog.places, key=distance)
-    if distance(nearest) <= 50:
+    nearest = min(catalog.places, key=distance, default=None)
+    if nearest is not None and distance(nearest) <= 50:
         label = nearest.subtitle or nearest.title
-    elif distance(nearest) <= 1_500:
+    elif nearest is not None and distance(nearest) <= 1_500:
         label = f"Рядом: {nearest.title}" if lang == "ru" else f"Near {nearest.title}"
     else:
         label = f"{lat:.6f}, {lon:.6f}"
@@ -176,7 +176,8 @@ async def events(request: Request, bbox: str, at: datetime | None = None):
 @router.get("/health", response_model=HealthResponse)
 async def health(request: Request):
     now = datetime.now(timezone.utc)
-    city = active_catalog().city
+    catalog = active_catalog()
+    city = catalog.city
     last_route = live_routes.last_success_at
     if live_routes.osrm_online is None:
         route_state = "unknown"
@@ -213,6 +214,8 @@ async def health(request: Request):
                 state="ok",
                 lastSuccessAt=CATALOG_LOADED_AT,
                 note=f"Локальный каталог мест: {city}; адреса доступны около известных точек",
+            ) if catalog.places else SourceStatus(
+                id="geocoder", state="offline", note=f"Геокодер не подключён: {city}",
             ),
         ],
     )

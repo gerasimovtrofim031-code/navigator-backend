@@ -1,5 +1,7 @@
 # Navigator Backend — Сочи и Москва
 
+[Автомобильный граф Москвы: сборка, проверка и обновление](deploy/osrm/README.md)
+
 Основной API находится в `/v1`. Он использует GeoJSON `[lon, lat]` и форматы
 из `docs/api/openapi.yaml` клиентского проекта Navigator.
 
@@ -77,8 +79,10 @@ APP_ENV=dev NAVIGATOR_TEST_REGION=moscow TRAFFIC_FIXTURE_MODE=fresh \
   /tmp/opencode/navigator-backend-venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18081
 ```
 
-Без `NAVIGATOR_TEST_REGION` выбирается Сочи. Вне `APP_ENV=dev` переключение
-региона и тестовые каталоги отключены; работает прежний каталог Сочи.
+В dev без `NAVIGATOR_TEST_REGION` выбирается Сочи. Вне dev тестовый регион
+и фикстуры игнорируются. Профиль `APP_ENV=staging-moscow` задаёт границы
+Москвы без тестового каталога ([запуск с HTTPS](deploy/staging/README.md)).
+В остальных окружениях вне dev работает прежний каталог Сочи.
 Координаты тестовых мест и дорожная геометрия — данные OpenStreetMap
 (© OpenStreetMap contributors).
 

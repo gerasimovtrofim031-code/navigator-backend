@@ -1,0 +1,36 @@
+name: navigator-staging
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/staging/Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: staging-moscow
+      TRAFFIC_FIXTURE_MODE: "off"
+      NAVIGATOR_API_KEYS: ${STAGING_API_KEYS:?Set STAGING_API_KEYS in deploy/staging/.env}
+      OSRM_BASE_URL: ${STAGING_OSRM_URL:-http://127.0.0.1:5000}
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:18081/v1/health', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      STAGING_DOMAIN: ${STAGING_DOMAIN:?Set STAGING_DOMAIN in deploy/staging/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+volumes:
+  certificates:
+  config:

@@ -99,6 +99,19 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn("X-Navigator-Traffic-Source", response.headers)
             self.assertEqual([], response.json()["features"])
 
+    def test_moscow_staging_has_moscow_bounds_without_dev_data(self):
+        with patch.multiple(settings, app_env="staging-moscow", navigator_test_region="sochi", traffic_fixture_mode="fresh"):
+            health = self.client.get("/v1/health").json()
+            sources = {source["id"]: source["state"] for source in health["sources"]}
+            self.assertEqual("offline", sources["geocoder"])
+            self.assertEqual("offline", sources["traffic"])
+            for query in ("Белорусский вокзал", "вокзал сочи"):
+                self.assertEqual([], self.client.get("/v1/search", params={"q": query}).json()["results"])
+            point = self.client.get("/v1/reverse?lon=37.581701&lat=55.776371").json()
+            self.assertEqual("Москва", point["address"]["city"])
+            self.assertNotIn("Белорусский", point["address"]["formatted"])
+            self.assertEqual(422, self.client.get("/v1/reverse?lon=39.72&lat=43.58").status_code)
+
     def test_moscow_search_reverse_and_route_bounds(self):
         with patch.object(settings, "navigator_test_region", "moscow"):
             origin, destination = [

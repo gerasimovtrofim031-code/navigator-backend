@@ -65,7 +65,7 @@ SOCHI_TEST_PLACES = [
 
 def active_catalog() -> Catalog:
     if settings.active_region == "moscow":
-        return MOSCOW
+        return MOSCOW if settings.app_env == "dev" else MOSCOW._replace(places=[])
     bounds = (settings.sochi_min_lon, settings.sochi_min_lat, settings.sochi_max_lon, settings.sochi_max_lat)
     places = SOCHI_TEST_PLACES if settings.app_env == "dev" else SOCHI_PLACES
     return Catalog("Сочи", "Sochi", bounds, places)

@@ -23,6 +23,8 @@ class Settings(BaseSettings):
 
     @property
     def active_region(self) -> Literal["sochi", "moscow"]:
+        if self.app_env == "staging-moscow":
+            return "moscow"
         return self.navigator_test_region if self.app_env == "dev" else "sochi"
 
 
