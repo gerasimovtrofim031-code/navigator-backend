@@ -130,6 +130,15 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn("Белорусский", point["address"]["formatted"])
             self.assertEqual(422, self.client.get("/v1/reverse?lon=39.72&lat=43.58").status_code)
 
+    def test_production_region_ignores_dev_switches(self):
+        with patch.multiple(settings, app_env="production", navigator_region=None, navigator_test_region="sochi",
+                            traffic_fixture_mode="fresh", geocoder_db_path=None):
+            self.assertEqual("moscow", settings.active_region)
+            self.assertEqual([], self.client.get("/v1/search?q=Сочи").json()["results"])
+            self.assertEqual([], self.client.get(f"/v1/traffic?bbox={MOSCOW_BOUNDS}&zoom=15").json()["features"])
+            with patch.object(settings, "navigator_region", "sochi"):
+                self.assertEqual("sochi", settings.active_region)
+
     def test_moscow_address_index(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "places.sqlite3"
@@ -140,7 +149,7 @@ class ContractTest(unittest.TestCase):
                                     "name": "Кофейня Ёжик", "amenity": "cafe"}}
                     for i, number in enumerate(("15 к2", "15 к20"))
                 ])
-            with patch.multiple(settings, app_env="staging-moscow", geocoder_db_path=str(path)):
+            with patch.multiple(settings, app_env="production", geocoder_db_path=str(path)):
                 def search(q, **params):
                     return self.client.get("/v1/search", params={"q": q, **params}).json()["results"]
 

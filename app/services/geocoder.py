@@ -19,7 +19,7 @@ def normalize(text: str) -> list[str]:
 
 
 def database() -> Path | None:
-    if settings.app_env == "staging-moscow" and settings.geocoder_db_path:
+    if settings.app_env != "dev" and settings.active_region == "moscow" and settings.geocoder_db_path:
         return Path(settings.geocoder_db_path)
     return None
 

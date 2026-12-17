@@ -9,7 +9,8 @@ import httpx
 
 
 def main():
-    with httpx.Client(base_url="http://127.0.0.1:18081/v1/", trust_env=False,
+    port = int(environ.get("PORT", "18081"))
+    with httpx.Client(base_url=f"http://127.0.0.1:{port}/v1/", trust_env=False,
                       headers={"X-Api-Key": environ["STAGING_TEST_KEY"]}, timeout=5) as client:
         payload = {"origin": {"type": "Point", "coordinates": [37.581701, 55.776371]},
                    "destination": {"type": "Point", "coordinates": [37.600241, 55.727094]}}

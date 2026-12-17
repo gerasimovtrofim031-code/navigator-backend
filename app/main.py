@@ -1,5 +1,6 @@
 import logging
 import uuid
+from contextlib import closing
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
@@ -10,10 +11,30 @@ from app.config import settings
 from app.models.schemas import ApiErrorPayload, ApiErrorResponse
 from app.routers import health, routes, search, traffic, v1, web_ui
 from app.services.contract_http import error_response, rate_limit
+from app.services import geocoder, live_routes
 
 logger = logging.getLogger(__name__)
 api_keys = {key.strip() for key in settings.navigator_api_keys.split(",") if key.strip()}
-app = FastAPI(title="Navigator Backend (Sochi)", version="0.3.0")
+
+
+def check_production():
+    if not api_keys or not settings.route_db_path or not settings.osrm_base_url.strip():
+        raise RuntimeError("Для production нужны API-ключи, OSRM и постоянное хранилище маршрутов")
+    if settings.active_region == "moscow":
+        path = geocoder.database()
+        if not path:
+            raise RuntimeError("Для Москвы нужен GEOCODER_DB_PATH")
+        with closing(geocoder.connect(path)) as db:
+            if not db.execute("SELECT 1 FROM places JOIN names ON places.rowid = names.rowid LIMIT 1").fetchone():
+                raise RuntimeError("Пустой поисковый индекс Москвы")
+    with closing(live_routes.open_store(settings.route_db_path)) as db, db:
+        db.execute("DELETE FROM routes WHERE 0")
+
+
+if settings.app_env == "production":
+    check_production()
+
+app = FastAPI(title="Navigator Backend", version="0.3.0")
 app.add_middleware(GZipMiddleware)
 
 

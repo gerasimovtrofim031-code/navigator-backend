@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_env: str = "dev"
+    navigator_region: Literal["moscow", "sochi"] | None = None
     region_name: str = "Sochi"
     navigator_test_region: Literal["sochi", "moscow"] = "sochi"
     sochi_min_lon: float = 39.55
@@ -28,9 +29,13 @@ class Settings(BaseSettings):
 
     @property
     def active_region(self) -> Literal["sochi", "moscow"]:
+        if self.app_env == "dev":
+            return self.navigator_test_region
         if self.app_env == "staging-moscow":
             return "moscow"
-        return self.navigator_test_region if self.app_env == "dev" else "sochi"
+        if self.navigator_region:
+            return self.navigator_region
+        return "moscow" if self.app_env == "production" else "sochi"
 
 
 settings = Settings()

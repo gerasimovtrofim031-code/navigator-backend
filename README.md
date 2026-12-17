@@ -82,7 +82,13 @@ APP_ENV=dev NAVIGATOR_TEST_REGION=moscow TRAFFIC_FIXTURE_MODE=fresh \
 В dev без `NAVIGATOR_TEST_REGION` выбирается Сочи. Вне dev тестовый регион
 и фикстуры игнорируются. Профиль `APP_ENV=staging-moscow` задаёт границы
 Москвы без тестового каталога ([запуск с HTTPS](deploy/staging/README.md)).
-В остальных окружениях вне dev работает прежний каталог Сочи.
+Для `APP_ENV=production` регион по умолчанию — Москва, явный выбор через
+`NAVIGATOR_REGION=moscow` или `sochi`. Задайте `NAVIGATOR_API_KEYS`,
+`OSRM_BASE_URL`, `ROUTE_DB_PATH` (SQLite в постоянном томе), для Москвы
+также `GEOCODER_DB_PATH` (файл `places.sqlite3` из инструкции выше).
+При отсутствии ключей, недоступном хранилище или пустом индексе Москвы
+production-сервис не запускается. Для других окружений вне dev без указания
+региона сохраняется прежний каталог Сочи.
 Координаты тестовых мест и дорожная геометрия — данные OpenStreetMap
 (© OpenStreetMap contributors).
 
