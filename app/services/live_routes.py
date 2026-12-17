@@ -214,6 +214,7 @@ async def build_live_routes(points: list[GeoPoint], options: RouteOptions) -> li
             route = route.model_copy(update={
                 "duration_seconds": duration, "eta_at": route.eta_at + timedelta(seconds=duration - route.duration_seconds),
                 "traffic_sampled_at": stamp, "coverage": coverage,
+                "tag": "Тест пробок" if settings.simulate_traffic else route.tag,
             })
         routes.append(route)
     if options.avoid_traffic and any(route.traffic_sampled_at for route in routes):

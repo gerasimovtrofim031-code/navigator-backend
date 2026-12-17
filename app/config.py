@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     osm_roadworks_path: str | None = None
     events_ttl_seconds: int = 120
     traffic_snapshot_path: str | None = None
+    simulation_network: str | None = None
+    simulation_time: Literal["clock", "morning", "evening"] = "clock"
+
+    @property
+    def simulate_traffic(self) -> bool:
+        return bool(self.app_env == "dev" and self.active_region == "moscow"
+                    and self.simulation_network and self.traffic_fixture_mode == "off"
+                    and not self.traffic_snapshot_path)
 
     @property
     def active_region(self) -> Literal["sochi", "moscow"]:

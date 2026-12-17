@@ -23,6 +23,28 @@ API `http://127.0.0.1:18158/v1/`, OSRM `15057`. Используется product
 подхватывается из каталога графа. Для оперативных данных экспортируйте пути
 `TRAFFIC_SNAPSHOT_PATH` и `EVENTS_SNAPSHOT_PATH` перед запуском.
 
+### Имитация московских пробок
+
+```bash
+.venv/bin/python -m pip install '.[osm]'
+SIMULATE_TRAFFIC=1 SIMULATION_TIME=evening bash scripts/unix/run_moscow.sh
+```
+
+Первый запуск строит `traffic-network.jsonl` из `moscow.osm.pbf` (© OpenStreetMap
+contributors, [ODbL](https://www.openstreetmap.org/copyright)). После замены PBF
+в том же каталоге повторите `.venv/bin/python -m deploy.osrm.traffic_network "$GRAPH"`.
+`SIMULATION_TIME=clock` (по умолчанию) использует московские часы и день недели,
+`morning` и `evening` воспроизводят будний пик в 09:00 и 19:00. Скорости меняются
+раз в минуту. Сценарии основаны на [исследовании Москвы за 2014 год](https://yandex.ru/company/researches/2014/ya_traffic_msk_2014):
+направления, часы пик, выходные и примерно пятикратное замедление на отдельных
+магистралях. Скорости и локальные колебания синтетические. Это не архив замеров.
+
+Режим работает только в `dev` для Москвы с отдельной SQLite. Заданный файл
+`TRAFFIC_SNAPSHOT_PATH` имеет приоритет, даже если он недоступен. В `/traffic`
+идентификаторы начинаются с `fixture-sim-`, покрытие относится к модельной сети.
+На мелком масштабе видны только крупные дороги. ETA и progress используют
+совпадающие направленные рёбра, `avoidTraffic` сортирует варианты OSRM по ETA.
+
 Скрипты разделены по платформам: `scripts/unix/` для Linux и macOS,
 `scripts/windows/` для Windows. Оба набора работают из корня проекта и
 запускают API на порту `18081` (переопределяется `PORT`, адрес — `HOST`).

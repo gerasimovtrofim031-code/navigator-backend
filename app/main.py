@@ -31,6 +31,10 @@ def check_production():
         db.execute("DELETE FROM routes WHERE 0")
 
 
+if settings.simulate_traffic:
+    from app.services.simulation import network
+
+    network(settings.simulation_network)
 if settings.app_env == "production":
     check_production()
 

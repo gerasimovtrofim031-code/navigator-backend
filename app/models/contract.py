@@ -86,6 +86,7 @@ class Maneuver(BaseModel):
 
 
 class Route(BaseModel):
+    tag: str | None = None
     id: str
     geometry: LineString
     distance_meters: float = Field(alias="distanceMeters", ge=0)

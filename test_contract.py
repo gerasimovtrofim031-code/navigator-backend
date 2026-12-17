@@ -310,6 +310,39 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("39.718641", messages)
         self.assertNotIn("private-id", messages)
 
+    def test_moscow_simulation_direction_time_and_isolation(self):
+        from app.services import snapshots
+
+        a, b = (37.56, 55.752), (37.57, 55.752)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "roads.jsonl"
+            path.write_text(json.dumps(["1", "primary", 50, False, [a, b], "am"]) + "\n" +
+                            json.dumps(["2", "secondary", 40, True, [b, [37.58, 55.752]], ""]))
+            with patch.multiple(settings, navigator_test_region="moscow", simulation_network=str(path),
+                                traffic_snapshot_path=None, simulation_time="clock"):
+                morning = datetime(2026, 12, 17, 6, tzinfo=timezone.utc)
+                am = snapshots.speeds(morning)
+                pm = snapshots.speeds(morning + timedelta(hours=10))
+                self.assertLess(am.get((a, b))[1], am.get((b, a))[1])
+                self.assertGreater(pm.get((a, b))[1], pm.get((b, a))[1])
+                self.assertIsNone(am.get(((37.58, 55.752), b)))
+                self.assertGreater(snapshots.speeds(morning + timedelta(days=2)).get((a, b))[1], am.get((a, b))[1])
+                self.assertNotEqual(am.get((a, b))[1], snapshots.speeds(morning + timedelta(minutes=5)).get((a, b))[1])
+                with patch("app.routers.v1.datetime") as clock:
+                    clock.now.return_value = morning
+                    result = self.client.get(f"/v1/traffic?bbox={MOSCOW_BOUNDS}&zoom=15")
+                    self.assertEqual("fixture", result.headers["X-Navigator-Traffic-Source"])
+                    items = result.json()["features"]
+                    self.assertEqual(3, len(items))
+                    self.assertEqual("fixture-sim-1-f", items[0]["id"])
+                    self.assertEqual(am.get((a, b))[1], items[0]["properties"]["speedKph"])
+                    self.assertIn("Имитация", self.client.get("/v1/health").json()["sources"][1]["note"])
+                with patch.object(settings, "app_env", "production"):
+                    self.assertEqual({}, snapshots.speeds(morning))
+                    self.assertEqual([], self.client.get(f"/v1/traffic?bbox={MOSCOW_BOUNDS}&zoom=15").json()["features"])
+                with patch.object(settings, "traffic_snapshot_path", "unavailable"):
+                    self.assertFalse(settings.simulate_traffic)
+
     def test_osm_works_are_separate_from_live_events(self):
         now = datetime.now(timezone.utc)
         coords = [(37.6, 55.75), (37.61, 55.76)]

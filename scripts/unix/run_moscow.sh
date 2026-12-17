@@ -27,6 +27,13 @@ export OSRM_BASE_URL="http://127.0.0.1:$osrm_port"
 export GEOCODER_DB_PATH="$graph/places.sqlite3" ROUTE_DB_PATH="$PWD/osrm-data/local-moscow.sqlite3"
 export OSM_ROADWORKS_PATH="$graph/roadworks.json"
 export TRAFFIC_SNAPSHOT_PATH="${TRAFFIC_SNAPSHOT_PATH:-}" EVENTS_SNAPSHOT_PATH="${EVENTS_SNAPSHOT_PATH:-}"
+if [[ ${SIMULATE_TRAFFIC:-0} == 1 && -z $TRAFFIC_SNAPSHOT_PATH ]]; then
+    export APP_ENV=dev NAVIGATOR_TEST_REGION=moscow SIMULATION_NETWORK="$graph/traffic-network.jsonl"
+    export ROUTE_DB_PATH="$PWD/osrm-data/local-moscow-sim.sqlite3"
+    if [[ ! -s $SIMULATION_NETWORK ]]; then
+        "$python" -m deploy.osrm.traffic_network "$graph"
+    fi
+fi
 umask 077
 LD_LIBRARY_PATH="$PWD/.venv/osrm${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     "$router" --ip 127.0.0.1 --port "$osrm_port" --algorithm mld --verbosity WARNING "$graph/moscow.osrm" &

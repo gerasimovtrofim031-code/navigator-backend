@@ -7,6 +7,7 @@ from pathlib import Path
 from app.config import settings
 from app.models.contract import EventsResponse, Point, SourceStatus, TrafficResponse
 from app.services.traffic_fixtures import intersects_box
+from app.services.simulation import Flow
 
 OSM_MAX_AGE = timedelta(days=7)
 
@@ -76,6 +77,8 @@ def measured(data, now):
 
 
 def speeds(now):
+    if settings.simulate_traffic:
+        return Flow(now)
     data, _ = load("traffic", now)
     edges = {}
     for feature in measured(data, now):

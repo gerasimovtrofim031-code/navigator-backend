@@ -13,6 +13,7 @@ from app.models.contract import (
 )
 from app.models.schemas import GeoPoint
 from app.services import geocoder, live_routes, snapshots, traffic_fixtures
+from app.services.simulation import Flow
 from app.services.contract_http import error_response
 from app.services.regional_catalog import active_catalog
 from app.services.sochi_seed import search_places
@@ -163,9 +164,10 @@ def traffic(request: Request, response: Response, bbox: str, zoom: int = Query(g
     except ValueError:
         return error_response(request.state.request_id, 400, "bad_request", "Некорректный bbox")
     now = datetime.now(timezone.utc)
-    if traffic_fixtures.enabled():
+    if settings.simulate_traffic or traffic_fixtures.enabled():
         sampled_at, expires_at = traffic_fixtures.window(now)
-        segments = traffic_fixtures.visible_segments(bounds)
+        segments = (list(Flow(now).visible(bounds, zoom)) if settings.simulate_traffic
+                    else traffic_fixtures.visible_segments(bounds))
         response.headers["X-Navigator-Traffic-Source"] = "fixture"
         return TrafficResponse(
             requestId=request.state.request_id,
@@ -219,7 +221,7 @@ def events(request: Request, bbox: str, at: datetime | None = None):
         and snapshots.visible(item.geometry, bounds)
     ]
     if not data and not features:
-        if settings.app_env == "dev" and not settings.events_snapshot_path:
+        if settings.app_env == "dev" and not settings.simulate_traffic and not settings.events_snapshot_path:
             return EventsResponse(requestId=request.state.request_id, generatedAt=now, features=[])
         return error_response(request.state.request_id, 500, "upstream_unavailable", "Нет свежих данных о событиях", True)
     return EventsResponse(requestId=request.state.request_id, generatedAt=(data or works).generated_at, features=features)
@@ -236,7 +238,14 @@ def health(request: Request):
         route_state = "unknown"
     else:
         route_state = "ok" if live_routes.osrm_online else "offline"
-    if traffic_fixtures.enabled():
+    if settings.simulate_traffic:
+        flow = Flow(now)
+        traffic_source = SourceStatus(
+            id="traffic", state="ok", lastSuccessAt=flow.stamp,
+            freshnessSeconds=int((now - flow.stamp).total_seconds()),
+            coverageRatio=1, note="Имитация пробок Москвы. Покрытие модельной сети, без живых замеров.",
+        )
+    elif traffic_fixtures.enabled():
         sampled_at, expires_at = traffic_fixtures.window(now)
         traffic_source = SourceStatus(
             id="traffic",
@@ -264,7 +273,7 @@ def health(request: Request):
                 state=route_state,
                 lastSuccessAt=last_route,
                 freshnessSeconds=int((now - last_route).total_seconds()) if last_route else None,
-                note="Маршруты по дорожной сети без учёта пробок",
+                note="ETA с имитацией пробок" if settings.simulate_traffic else "Маршруты по дорожной сети без учёта пробок",
             ),
             traffic_source,
             event_source,
