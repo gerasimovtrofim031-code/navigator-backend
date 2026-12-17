@@ -34,7 +34,7 @@ def check_production():
 if settings.simulate_traffic:
     from app.services.simulation import network
 
-    network(settings.simulation_network)
+    network(settings.simulation_network, settings.active_region)
 if settings.app_env == "production":
     check_production()
 

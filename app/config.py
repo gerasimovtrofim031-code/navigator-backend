@@ -32,9 +32,13 @@ class Settings(BaseSettings):
 
     @property
     def simulate_traffic(self) -> bool:
-        return bool(self.app_env == "dev" and self.active_region == "moscow"
+        return bool(self.app_env == "dev"
                     and self.simulation_network and self.traffic_fixture_mode == "off"
                     and not self.traffic_snapshot_path)
+
+    @property
+    def sochi_bounds(self):
+        return self.sochi_min_lon, self.sochi_min_lat, self.sochi_max_lon, self.sochi_max_lat
 
     @property
     def active_region(self) -> Literal["sochi", "moscow"]:

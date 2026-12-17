@@ -243,7 +243,7 @@ def health(request: Request):
         traffic_source = SourceStatus(
             id="traffic", state="ok", lastSuccessAt=flow.stamp,
             freshnessSeconds=int((now - flow.stamp).total_seconds()),
-            coverageRatio=1, note="Имитация пробок Москвы. Покрытие модельной сети, без живых замеров.",
+            coverageRatio=1, note=f"Имитация пробок: {city}. Покрытие модельной сети, без живых замеров.",
         )
     elif traffic_fixtures.enabled():
         sampled_at, expires_at = traffic_fixtures.window(now)

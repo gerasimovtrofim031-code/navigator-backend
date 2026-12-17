@@ -310,6 +310,37 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("39.718641", messages)
         self.assertNotIn("private-id", messages)
 
+    def test_sochi_simulation_map_route_progress_and_season(self):
+        from app.services.simulation import Flow
+
+        coords = [PORT["coordinates"], TURN, STATION["coordinates"]]
+        edge = tuple(map(tuple, coords[:2]))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "traffic-network.jsonl"
+            path.write_text(json.dumps(["1", "primary", 50, False, coords, "coast"]))
+            with patch.multiple(settings, simulation_network=str(path), traffic_snapshot_path=None,
+                                simulation_time="clock"):
+                winter = datetime(2026, 1, 4, 11, tzinfo=timezone.utc)
+                summer = datetime(2026, 7, 5, 11, tzinfo=timezone.utc)
+                self.assertLess(Flow(summer).get(edge)[1], Flow(winter).get(edge)[1])
+                with patch.object(settings, "navigator_test_region", "moscow"):
+                    with self.assertRaises(ValueError):
+                        Flow(winter)
+                settings.simulation_time = "evening"
+                with patch("app.services.live_routes.request_osrm_route", return_value=OSRM_ROUTE):
+                    route = self.client.post("/v1/routes", json=REQUEST).json()["routes"][0]
+                self.assertEqual("Тест пробок", route["tag"])
+                self.assertAlmostEqual(1, route["coverage"])
+                progress = self.client.post(f"/v1/routes/{route['id']}/progress",
+                                            json=dict(zip(("lon", "lat"), coords[0]))).json()
+                self.assertAlmostEqual(1, progress["coverage"])
+                if route["trafficSampledAt"] == progress["trafficSampledAt"]:
+                    self.assertAlmostEqual(route["durationSeconds"], progress["remainingDurationSeconds"])
+                result = self.client.get(f"/v1/traffic?bbox={BOUNDS}&zoom=15").json()
+                self.assertEqual(2, len(result["features"]))
+                self.assertEqual([], self.client.get(f"/v1/traffic?bbox={MOSCOW_BOUNDS}&zoom=15").json()["features"])
+                self.assertIn("Сочи", self.client.get("/v1/health").json()["sources"][1]["note"])
+
     def test_moscow_simulation_direction_time_and_isolation(self):
         from app.services import snapshots
 

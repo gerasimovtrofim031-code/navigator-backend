@@ -1,4 +1,4 @@
-"""Локальная модель Москвы. Индекс строится один раз; скорости вычисляются по запросу."""
+"""Локальные модели Москвы и Сочи. Скорости вычисляются по запросу."""
 
 import json
 from datetime import timedelta, timezone
@@ -21,12 +21,16 @@ class Road(NamedTuple):
     bounds: tuple
 
 
-def radius(point):
-    return hypot((point[0] - 37.6176) * 62.5, (point[1] - 55.752) * 111.2)
+CENTRES = {"moscow": (37.6176, 55.752, 62.5), "sochi": (39.723, 43.586, 80.6)}
 
 
 @lru_cache(maxsize=1)
-def network(path):
+def network(path, region):
+    lon, lat, scale = CENTRES[region]
+
+    def radius(point):
+        return hypot((point[0] - lon) * scale, (point[1] - lat) * 111.2)
+
     roads, edges = [], {}
     with open(path) as stream:
         for line in stream:
@@ -35,7 +39,7 @@ def network(path):
             xs, ys = zip(*points)
             bounds = min(xs), min(ys), max(xs), max(ys)
             phase = (xs[0] * 84 + ys[0] * 137)
-            length = hypot((xs[-1] - xs[0]) * 62.5, (ys[-1] - ys[0]) * 111.2)
+            length = hypot((xs[-1] - xs[0]) * scale, (ys[-1] - ys[0]) * 111.2)
             radial = (radius(points[-1]) - radius(points[0])) / max(.001, length)
             for reverse in range(1 if one_way else 2):
                 road = Road(uid + ("-r" if reverse else "-f"), kind, free,
@@ -46,12 +50,14 @@ def network(path):
                     edges[edge] = road
     if not roads:
         raise ValueError("Пустая сеть имитации")
+    if not any(radius(road.points[0]) < 50 for road in roads):
+        raise ValueError("Сеть имитации не соответствует выбранному городу")
     return roads, edges
 
 
 class Flow:
     def __init__(self, now):
-        self.roads, self.edges = network(settings.simulation_network)
+        self.roads, self.edges = network(settings.simulation_network, settings.active_region)
         self.stamp, self.end = window(now)
         local = self.stamp.astimezone(timezone(timedelta(hours=3)))
         hour = {"morning": 9, "evening": 19}.get(settings.simulation_time, local.hour + local.minute / 60)
@@ -59,6 +65,11 @@ class Flow:
         self.am = exp(-((hour - 9) / 1.65) ** 2) if day < 5 else 0
         self.pm = exp(-((hour - 19) / 1.9) ** 2) if day < 5 else 0
         self.day = (.23 if day < 5 else .31 if day == 5 else .16) * exp(-((hour - 14) / 5) ** 2)
+        if settings.active_region == "sochi":
+            # Курортное движение сохраняется в выходные, летом дневной пик сильнее.
+            self.day = (.44 if day >= 5 else .33) * exp(-((hour - 14) / 5) ** 2)
+            if local.month in (6, 7, 8, 9):
+                self.day *= 1.4
         self.tick = self.stamp.timestamp() / 60
 
     def speed(self, road):
@@ -66,6 +77,8 @@ class Flow:
         pm = self.pm * (.61 + .24 * road.radial)
         wave = .72 + .31 * sin(road.phase + self.tick / 5) + .19 * sin(2 * road.phase - self.tick / 3)
         delay = (am + pm + self.day) * wave
+        if road.peak == "coast":
+            delay += .16 * (am + pm + self.day)
         # Исторический ориентир для наиболее загруженных радиальных трасс:
         # в пик около 5× свободного времени проезда, с локальными колебаниями.
         if road.peak == "am" and road.radial < -.5:
