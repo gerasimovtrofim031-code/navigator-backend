@@ -11,6 +11,18 @@
 
 ## Быстрый запуск
 
+**Локальный стенд Москвы без VPS.** При установленном `.venv`, OSRM 5.27.1
+(`osrm-routed` в PATH или `.venv/osrm/`) и [графе с индексом](deploy/osrm/README.md)
+выполните `bash scripts/unix/run_moscow.sh`. Скрипт выбирает последний по имени
+готовый каталог `osrm-data/` или указанный `GRAPH`. Слушает только localhost:
+API `http://127.0.0.1:18158/v1/`, OSRM `15057`. Используется production-профиль
+с локальным ключом `local-smoke` (переопределяется `LOCAL_API_KEY`).
+Не публикуйте этот стенд в интернет. Для Android выполните
+`adb reverse tcp:18158 tcp:18158` и задайте debug-сборке соответствующие
+`navigator.api.baseUrl` и `navigator.api.key`. Снимок `roadworks.json`
+подхватывается из каталога графа. Для оперативных данных экспортируйте пути
+`TRAFFIC_SNAPSHOT_PATH` и `EVENTS_SNAPSHOT_PATH` перед запуском.
+
 Скрипты разделены по платформам: `scripts/unix/` для Linux и macOS,
 `scripts/windows/` для Windows. Оба набора работают из корня проекта и
 запускают API на порту `18081` (переопределяется `PORT`, адрес — `HOST`).
