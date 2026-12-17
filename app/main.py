@@ -44,8 +44,8 @@ async def handle_contract_request(request, call_next, path, requested_id):
         return error_response(request_id, 429, "rate_limited", "Слишком много запросов", True, headers)
     try:
         response = await call_next(request)
-    except Exception:
-        logger.exception("Необработанная ошибка API, requestId=%s", request_id)
+    except Exception as exc:
+        logger.error("Необработанная ошибка API: %s", type(exc).__name__)
         response = error_response(request_id, 500, "internal", "Внутренняя ошибка", True)
     response.headers.update(headers)
     return response

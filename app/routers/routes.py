@@ -16,7 +16,7 @@ async def compute_routes(request: Request, payload: RouteRequest) -> RoutesRespo
         if not routes:
             routes = build_sample_routes(payload.start, payload.destination)
     except (httpx.HTTPError, KeyError, ValueError) as exc:
-        logger.warning("OSRM недоступен, используем запасной маршрут: %s", exc)
+        logger.warning("OSRM недоступен, используем запасной маршрут: %s", type(exc).__name__)
         routes = build_sample_routes(payload.start, payload.destination)
 
     return RoutesResponse(requestId=request.state.request_id, routes=routes)

@@ -68,7 +68,7 @@ python3 -m venv /tmp/opencode/navigator-backend-venv
 ```bash
 APP_ENV=dev NAVIGATOR_TEST_REGION=sochi TRAFFIC_FIXTURE_MODE=fresh \
   NAVIGATOR_API_KEYS=local-smoke OSRM_BASE_URL=https://routing.openstreetmap.de/routed-car \
-  /tmp/opencode/navigator-backend-venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18081
+  /tmp/opencode/navigator-backend-venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18081 --no-access-log
 ```
 
 **Москва** — Белорусский вокзал → Парк Горького:
@@ -76,7 +76,7 @@ APP_ENV=dev NAVIGATOR_TEST_REGION=sochi TRAFFIC_FIXTURE_MODE=fresh \
 ```bash
 APP_ENV=dev NAVIGATOR_TEST_REGION=moscow TRAFFIC_FIXTURE_MODE=fresh \
   NAVIGATOR_API_KEYS=local-smoke OSRM_BASE_URL=https://routing.openstreetmap.de/routed-car \
-  /tmp/opencode/navigator-backend-venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18081
+  /tmp/opencode/navigator-backend-venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18081 --no-access-log
 ```
 
 В dev без `NAVIGATOR_TEST_REGION` выбирается Сочи. Вне dev тестовый регион

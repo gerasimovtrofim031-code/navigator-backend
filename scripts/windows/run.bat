@@ -20,4 +20,4 @@ if errorlevel 1 if "%NAVIGATOR_API_KEYS%"=="" (
 
 echo API: http://%HOST%:%PORT%/v1/  (документация: /docs)
 echo Демо-стенд при APP_ENV=dev: http://%HOST%:%PORT%/
-python -m uvicorn app.main:app --host %HOST% --port %PORT%
+python -m uvicorn app.main:app --host %HOST% --port %PORT% --no-access-log

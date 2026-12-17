@@ -55,4 +55,4 @@ if ! grep -q '^NAVIGATOR_API_KEYS=.' .env 2>/dev/null && [ -z "${NAVIGATOR_API_K
 fi
 
 echo "[3/3] FastAPI: http://${HOST}:${PORT}/v1/  (документация: /docs)"
-exec uvicorn app.main:app --host "$HOST" --port "$PORT"
+exec uvicorn app.main:app --host "$HOST" --port "$PORT" --no-access-log

@@ -57,4 +57,4 @@ if errorlevel 1 if "%NAVIGATOR_API_KEYS%"=="" (
 )
 
 echo [3/3] FastAPI: http://%HOST%:%PORT%/v1/  (документация: /docs)
-python -m uvicorn app.main:app --host %HOST% --port %PORT%
+python -m uvicorn app.main:app --host %HOST% --port %PORT% --no-access-log
