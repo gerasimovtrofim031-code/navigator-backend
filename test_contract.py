@@ -83,6 +83,19 @@ class ContractTest(unittest.TestCase):
         for params in ({"q": "  "}, {"q": "Сочи", "bbox": "0,0,1,1"}):
             self.assertEqual([], self.client.get("/v1/search", params=params).json()["results"])
 
+    def test_sochi_centre_search(self):
+        for query, expected in (
+            ("Театральная, 2", "sochi-winter-theatre"),
+            ("Курортный проспект, 51", "sochi-art-museum"),
+            ("Навагинская", "sochi-navaginskaya"),
+            ("Приморская набережная", "sochi-promenade"),
+        ):
+            with self.subTest(query=query):
+                results = self.client.get("/v1/search", params={"q": query}).json()["results"]
+                self.assertEqual(expected, results[0]["id"])
+        for query in ("Курортный, 5", ",,"):
+            self.assertEqual([], self.client.get("/v1/search", params={"q": query}).json()["results"])
+
     def test_reverse_labels_known_place(self):
         lon, lat = PORT["coordinates"]
         response = self.client.get("/v1/reverse", params={"lon": lon, "lat": lat})

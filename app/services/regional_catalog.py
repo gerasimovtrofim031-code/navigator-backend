@@ -60,6 +60,26 @@ SOCHI_TEST_PLACES = [
         subtitle="Театральная ул., 2", category="landmark",
         location=GeoPoint(lon=39.730585, lat=43.572356),  # relation/9353455
     ),
+    PlaceItem(
+        id="sochi-art-museum", title="Сочинский художественный музей",
+        subtitle="Курортный проспект, 51", category="landmark",
+        location=GeoPoint(lon=39.728462, lat=43.576488),  # way/51416885
+    ),
+    PlaceItem(
+        id="sochi-navaginskaya", title="Навагинская улица",
+        subtitle="Пешеходная улица, центр Сочи", category="street",
+        location=GeoPoint(lon=39.722767, lat=43.586504),  # way/257728441
+    ),
+    PlaceItem(
+        id="sochi-promenade", title="Приморская набережная",
+        subtitle="Приморская улица, Сочи", category="landmark",
+        location=GeoPoint(lon=39.724651, lat=43.575078),  # way/51847418
+    ),
+    PlaceItem(
+        id="sochi-kurortny", title="Курортный проспект",
+        subtitle="Центральный район, Сочи", category="street",
+        location=GeoPoint(lon=39.721022, lat=43.582983),
+    ),
 ]
 
 

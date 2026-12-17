@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import asyncio
 import math
+import re
 from time import monotonic
 
 import httpx
@@ -244,11 +245,14 @@ def search_places(places: list[PlaceItem], query: str) -> list[PlaceItem]:
     q = query.strip().lower()
     if not q:
         return places
-    words = [w for w in q.split() if w]
+    words = re.findall(r"\w+", q)
+    if not words:
+        return []
     results: list[PlaceItem] = []
     for place in places:
         haystack = f"{place.title} {place.subtitle or ''} {place.category or ''}".lower()
-        if all(word in haystack for word in words):
+        tokens = re.findall(r"\w+", haystack)
+        if all(word in tokens if word.isdigit() else word in haystack for word in words):
             results.append(place)
     return results
 
