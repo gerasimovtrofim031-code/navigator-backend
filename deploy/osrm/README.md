@@ -8,6 +8,24 @@
 см. [инструкции для обоих городов](../../README.md). Индекс адресов, слой
 строительства и контрольные маршруты ниже относятся к Москве.
 
+## Экспорт для Android
+
+После сборки MLD укажите каталоги каждого города. Из корня backend:
+
+```bash
+assets=../frontend/app/androidApp/src/main/assets/routing
+python3 -m deploy.osrm.android_graph "$SOCHI_GRAPH/sochi.osrm" "$assets/sochi.nvg"
+python3 -m deploy.osrm.android_graph "$MOSCOW_GRAPH/moscow.osrm" "$assets/moscow.nvg"
+```
+
+Экспортёр рассчитан на бинарный формат OSRM **5.27.1**, little-endian,
+стандартный `car.lua`. Используйте все файлы одной сборки до применения
+каких-либо динамических весов. NVG1 содержит геометрию направленных дорог,
+разрешённые переходы с временем проезда и инструкциями, признак платности
+и сетку привязки. Android читает файлы непосредственно из APK. После
+обновления графа повторите экспорт и сборку приложения. Производные данные
+распространяйте на условиях [ODbL](https://www.openstreetmap.org/copyright).
+
 ## Москва (по умолчанию)
 
 Источник: [ЦФО, Geofabrik](https://download.geofabrik.de/russia/central-fed-district.html),
