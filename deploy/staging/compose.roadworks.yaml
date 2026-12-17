@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      OSM_ROADWORKS_PATH: /srv/roadworks.json
+    volumes:
+      - type: bind
+        source: ${STAGING_GRAPH_DIR:?Set STAGING_GRAPH_DIR}/roadworks.json
+        target: /srv/roadworks.json
+        read_only: true
+        bind:
+          create_host_path: false

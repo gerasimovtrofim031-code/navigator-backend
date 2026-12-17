@@ -208,16 +208,21 @@ def events(request: Request, bbox: str, at: datetime | None = None):
         return invalid(request, "Укажите часовой пояс времени запроса")
     now = datetime.now(timezone.utc)
     data, _ = snapshots.load("events", now)
-    if not data:
+    works = None
+    if settings.active_region == "moscow" and settings.osm_roadworks_path:
+        works, _ = snapshots.load_file("osm", settings.osm_roadworks_path, now)
+    when = at or now
+    features = [
+        item for source in (data, works) if source for item in source.features
+        if item.properties.valid_from <= when
+        and (not item.properties.valid_to or when < item.properties.valid_to)
+        and snapshots.visible(item.geometry, bounds)
+    ]
+    if not data and not features:
         if settings.app_env == "dev" and not settings.events_snapshot_path:
             return EventsResponse(requestId=request.state.request_id, generatedAt=now, features=[])
         return error_response(request.state.request_id, 500, "upstream_unavailable", "Нет свежих данных о событиях", True)
-    when = at or now
-    return EventsResponse(requestId=request.state.request_id, generatedAt=data.generated_at, features=[
-        item for item in data.features if item.properties.valid_from <= when
-        and (not item.properties.valid_to or when < item.properties.valid_to)
-        and snapshots.visible(item.geometry, bounds)
-    ])
+    return EventsResponse(requestId=request.state.request_id, generatedAt=(data or works).generated_at, features=features)
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -244,6 +249,11 @@ def health(request: Request):
     else:
         _, traffic_source = snapshots.load("traffic", now)
     _, event_source = snapshots.load("events", now)
+    if settings.active_region == "moscow" and settings.osm_roadworks_path:
+        works, _ = snapshots.load_file("osm", settings.osm_roadworks_path, now)
+        if works:
+            note = f"Стройки OSM: срез {works.generated_at:%d.%m.%Y}. "
+            event_source.note = note + (event_source.note or "Оперативные события подключены")
     return HealthResponse(
         requestId=request.state.request_id,
         checkedAt=now,

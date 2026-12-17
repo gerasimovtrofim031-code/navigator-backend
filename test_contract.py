@@ -14,12 +14,15 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.feed_sync import download
 from app.config import Settings, settings
 from app.models.schemas import GeoPoint
 from app.services import sochi_seed
 from app.services.contract_http import buckets
 from app.services.live_routes import stored_routes
 from deploy.osrm.index import build
+from deploy.osrm.roadworks import feature
+from app.models.contract import EventsResponse
 
 
 PORT = {"type": "Point", "coordinates": [39.718641, 43.581127]}
@@ -306,6 +309,47 @@ class ContractTest(unittest.TestCase):
             self.assertIn("outcome=" + outcome, messages)
         self.assertNotIn("39.718641", messages)
         self.assertNotIn("private-id", messages)
+
+    def test_osm_works_are_separate_from_live_events(self):
+        now = datetime.now(timezone.utc)
+        coords = [(37.6, 55.75), (37.61, 55.76)]
+        tags = {"highway": "construction", "construction": "secondary"}
+        self.assertIsNone(feature(3, {**tags, "opening_date": "2020"}, coords, now))
+        self.assertIsNone(feature(3, {**tags, "construction": "footway"}, coords, now))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "roadworks.json"
+            with patch.multiple(settings, app_env="production", osm_roadworks_path=str(path), events_snapshot_path=None):
+                for days, expected in [(1, 200), (8, 500)]:
+                    stamp = now - timedelta(days=days)
+                    works = EventsResponse(requestId="osm", generatedAt=stamp, features=[feature(3, tags, coords, stamp)])
+                    path.write_text(works.model_dump_json(by_alias=True))
+                    result = self.client.get(f"/v1/events?bbox={MOSCOW_BOUNDS}")
+                    self.assertEqual(expected, result.status_code)
+                    if expected == 200:
+                        self.assertEqual("osm-work-3", result.json()["features"][0]["id"])
+                        self.assertEqual(500, self.client.get("/v1/events?bbox=37.7,55.75,37.71,55.76").status_code)
+                        sources = self.client.get("/v1/health").json()["sources"]
+                        self.assertEqual("offline", next(s for s in sources if s["id"] == "events")["state"])
+
+    def test_sync_keeps_valid_snapshot_after_bad_update(self):
+        now = datetime.now(timezone.utc)
+        body = {"requestId": "feed", "generatedAt": now.isoformat(), "features": []}
+
+        def provider(request):
+            self.assertEqual("Bearer test", request.headers["authorization"])
+            return httpx.Response(200, json=body)
+
+        with TemporaryDirectory() as directory, httpx.Client(transport=httpx.MockTransport(provider)) as client:
+            path = Path(directory) / "events.json"
+            args = (client, "events", "https://provider.example/events", "test", path)
+            self.assertEqual(0, download(*args))
+            initial = path.read_bytes()
+            for seconds in (10, 300, -120):
+                body["generatedAt"] = (now - timedelta(seconds=seconds)).isoformat()
+                with self.assertRaises(ValueError):
+                    download(*args)
+                self.assertEqual(initial, path.read_bytes())
+            self.assertEqual([path], list(path.parent.iterdir()))
 
     def test_event_snapshot_distinguishes_empty_stale_and_missing(self):
         now = datetime.now(timezone.utc)

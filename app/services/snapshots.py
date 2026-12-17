@@ -8,6 +8,8 @@ from app.config import settings
 from app.models.contract import EventsResponse, Point, SourceStatus, TrafficResponse
 from app.services.traffic_fixtures import intersects_box
 
+OSM_MAX_AGE = timedelta(days=7)
+
 
 def visible(geometry, bounds):
     if isinstance(geometry, Point):
@@ -35,9 +37,13 @@ def read(path, model, inode, modified):
 
 
 def load(kind, now):
+    filename = settings.traffic_snapshot_path if kind == "traffic" else settings.events_snapshot_path
+    return load_file(kind, filename, now)
+
+
+def load_file(kind, filename, now):
     traffic = kind == "traffic"
-    filename = settings.traffic_snapshot_path if traffic else settings.events_snapshot_path
-    offline = SourceStatus(id=kind, state="offline", coverageRatio=0, note="Нет доступного снимка")
+    offline = SourceStatus(id="events" if kind == "osm" else kind, state="offline", coverageRatio=0, note="Нет доступного снимка")
     if not filename:
         return None, offline
     path = Path(filename)
@@ -45,14 +51,15 @@ def load(kind, now):
         info = path.stat()
         data = read(path, TrafficResponse if traffic else EventsResponse, info.st_ino, info.st_mtime_ns)
         stamp = data.sampled_at if traffic else data.generated_at
-        end = data.expires_at if traffic else stamp + timedelta(seconds=settings.events_ttl_seconds)
+        ttl = OSM_MAX_AGE if kind == "osm" else timedelta(seconds=settings.events_ttl_seconds)
+        end = data.expires_at if traffic else stamp + ttl
         if stamp.tzinfo is None or end.tzinfo is None or stamp > now or end <= stamp:
             return None, offline
     except (OSError, ValueError, TypeError, OverflowError):
         return None, offline
     current = now < end
     status = SourceStatus(
-        id=kind, state="ok" if current else "stale", lastSuccessAt=stamp,
+        id="events" if kind == "osm" else kind, state="ok" if current else "stale", lastSuccessAt=stamp,
         freshnessSeconds=int((now - stamp).total_seconds()),
         coverageRatio=data.coverage if traffic and current else (0 if traffic else None),
     )

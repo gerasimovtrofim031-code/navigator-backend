@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     route_db_path: str | None = None
     geocoder_db_path: str | None = None
     events_snapshot_path: str | None = None
+    osm_roadworks_path: str | None = None
     events_ttl_seconds: int = 120
     traffic_snapshot_path: str | None = None
 
