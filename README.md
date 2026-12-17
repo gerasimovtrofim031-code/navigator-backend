@@ -1,6 +1,6 @@
 # Navigator Backend — Сочи и Москва
 
-[Автомобильный граф Москвы: сборка, проверка и обновление](deploy/osrm/README.md)
+[Автомобильные графы Москвы и Сочи](deploy/osrm/README.md)
 
 Основной API находится в `/v1`. Он использует GeoJSON `[lon, lat]` и форматы
 из `docs/api/openapi.yaml` клиентского проекта Navigator.
@@ -23,27 +23,101 @@ API `http://127.0.0.1:18158/v1/`, OSRM `15057`. Используется product
 подхватывается из каталога графа. Для оперативных данных экспортируйте пути
 `TRAFFIC_SNAPSHOT_PATH` и `EVENTS_SNAPSHOT_PATH` перед запуском.
 
-### Имитация московских пробок
+### Динамическая имитация пробок: Сочи и Москва
+
+Оба стенда запускаются локально и могут работать одновременно. Команды ниже
+выполняются из `backend/` на Linux. Нужны Python 3.11+, `osmium-tool`, `curl`,
+`md5sum`, `sha256sum`, Docker для сборки графа и `osrm-routed` 5.27.1 для
+запуска. Вместо Docker можно использовать OSRM 5.27.1 в `PATH` и задать
+`OSRM_PROFILE` — абсолютный путь к `car.lua` из той же версии с каталогом `lib/`.
+
+**1. Подготовить окружение и граф выбранного города.** Готовый граф можно
+использовать повторно. Сборщик скачивает региональный PBF с Geofabrik,
+проверяет MD5 и создаёт новый каталог в `osrm-data/`. Если файл уже есть,
+передайте абсолютный путь к нему первым аргументом `build.sh`.
 
 ```bash
+python3 -m venv .venv
 .venv/bin/python -m pip install '.[osm]'
+REGION=sochi sh deploy/osrm/build.sh
+```
+
+Для Москвы дополнительно нужен [индекс адресов](deploy/osrm/README.md).
+В Сочи поиск использует локальный каталог, отдельный индекс не требуется.
+
+```bash
+REGION=moscow sh deploy/osrm/build.sh
+# Подставьте каталог из строки «Граф собран» московской сборки:
+GRAPH=/absolute/path/to/moscow-graph
+.venv/bin/python -m deploy.osrm.index "$GRAPH"
+```
+
+**2. Запустить нужный стенд** (для двух городов используйте два терминала).
+
+```bash
+SIMULATE_TRAFFIC=1 SIMULATION_TIME=evening bash scripts/unix/run_sochi.sh
 SIMULATE_TRAFFIC=1 SIMULATION_TIME=evening bash scripts/unix/run_moscow.sh
 ```
 
-Первый запуск строит `traffic-network.jsonl` из `moscow.osm.pbf` (© OpenStreetMap
-contributors, [ODbL](https://www.openstreetmap.org/copyright)). После замены PBF
-в том же каталоге повторите `.venv/bin/python -m deploy.osrm.traffic_network "$GRAPH"`.
+| Город | API для debug-сборки | OSRM | Исходный файл в каталоге графа |
+| --- | --- | --- | --- |
+| Сочи | `http://127.0.0.1:18159/v1/` | `15058` | `sochi.osm.pbf` |
+| Москва | `http://127.0.0.1:18158/v1/` | `15057` | `moscow.osm.pbf` |
+
+Скрипты выбирают последний по имени подходящий каталог. Переопределения:
+`GRAPH`, `PORT`, `OSRM_PORT`, `OSRM_ROUTED`, `LOCAL_API_KEY`. Остановка — Ctrl+C.
+Без `SIMULATE_TRAFFIC=1` скрипты запускают production-профиль без имитации.
+Отдельный старый стенд на `18081` переключать не требуется.
+
+Первый запуск строит `traffic-network.jsonl` из PBF графа (© OpenStreetMap
+contributors, [ODbL](https://www.openstreetmap.org/copyright)). Если PBF новее,
+индекс перестраивается при запуске. Для ручного обновления остановите стенд,
+выполните `.venv/bin/python -m deploy.osrm.traffic_network "$GRAPH" sochi`
+или укажите `moscow` и запустите заново. Используйте разные каталоги для городов.
+
+**Как устроена модель.** Геометрия и одностороннее движение взяты из OSM.
 `SIMULATION_TIME=clock` (по умолчанию) использует московские часы и день недели,
 `morning` и `evening` воспроизводят будний пик в 09:00 и 19:00. Скорости меняются
-раз в минуту. Сценарии основаны на [исследовании Москвы за 2014 год](https://yandex.ru/company/researches/2014/ya_traffic_msk_2014):
-направления, часы пик, выходные и примерно пятикратное замедление на отдельных
-магистралях. Скорости и локальные колебания синтетические. Это не архив замеров.
+раз в минуту при стандартном `TRAFFIC_TTL_SECONDS=60`. Утром сильнее замедляется
+поток к центру, вечером — от центра. Модель Москвы опирается на
+[исследование за 2014 год](https://yandex.ru/company/researches/2014/ya_traffic_msk_2014).
+Для Сочи приняты сценарные допущения: повышенная нагрузка на Курортном проспекте,
+улице Ленина, Сухумском и Новороссийском шоссе и ряде центральных улиц;
+дневное движение усиливается в выходные и с июня по сентябрь. Для Сочи
+калибровки по фактическим замерам нет. Скорости в обоих городах синтетические.
 
-Режим работает только в `dev` для Москвы с отдельной SQLite. Заданный файл
+Режим работает только в `dev` с отдельной SQLite для каждого города. Заданный файл
 `TRAFFIC_SNAPSHOT_PATH` имеет приоритет, даже если он недоступен. В `/traffic`
 идентификаторы начинаются с `fixture-sim-`, покрытие относится к модельной сети.
 На мелком масштабе видны только крупные дороги. ETA и progress используют
 совпадающие направленные рёбра, `avoidTraffic` сортирует варианты OSRM по ETA.
+Уровни `congestion` — от 0 (свободно) до 4 (сильный затор). `coverageRatio=1`
+в `/health` относится только к модельной сети. Доля совпадений на маршруте
+может быть ниже; на остальных участках остаётся время OSRM.
+
+**3. Проверить API и подключить Android.** Пример для Сочи:
+
+```bash
+api=http://127.0.0.1:18159/v1
+key="X-Api-Key: ${LOCAL_API_KEY:-local-smoke}"
+curl -fsS "$api/health"
+curl -fsS -H "$key" "$api/traffic?bbox=39.70,43.57,39.75,43.60&zoom=15"
+curl -fsS -H "$key" -H 'Content-Type: application/json' "$api/routes" \
+  -d '{"origin":{"type":"Point","coordinates":[39.718641,43.581127]},"destination":{"type":"Point","coordinates":[39.728483,43.591286]},"options":{"avoidTraffic":true}}'
+adb reverse tcp:18159 tcp:18159
+cd ../frontend
+./gradlew :app:androidApp:assembleDebug -Pnavigator.api.baseUrl="$api/" \
+  -Pnavigator.api.key="${LOCAL_API_KEY:-local-smoke}"
+```
+
+При нескольких подключениях укажите `adb -s SERIAL reverse ...`. Для Москвы
+замените порт на `18158` и возьмите московский `bbox` из таблицы ниже.
+На карте проверяйте метку «Тест», в API — `fixture-sim-` в ID и
+`X-Navigator-Traffic-Source: fixture`. В вариантах с рассчитанным трафиком
+появляется `tag: "Тест пробок"`. Проверки из `backend/`:
+`.venv/bin/python -m unittest -q test_contract`.
+
+### Обычные скрипты запуска
 
 Скрипты разделены по платформам: `scripts/unix/` для Linux и macOS,
 `scripts/windows/` для Windows. Оба набора работают из корня проекта и
@@ -157,7 +231,7 @@ production-сервис не запускается. Для других окр�
 Повторный запрос возвращает первую оценку. Без SQLite в dev запись
 существует только в памяти вместе с маршрутом.
 
-## Тестовые пробки
+## Статические тестовые пробки
 
 В режиме `fresh` запрос `GET /v1/traffic` с `zoom=15` и тестовым ключом вернёт
 шесть сегментов вдоль контрольного маршрута выбранного города:
@@ -173,5 +247,5 @@ production-сервис не запускается. Для других окр�
 `/v1/traffic` есть заголовок `X-Navigator-Traffic-Source: fixture`.
 
 `TRAFFIC_FIXTURE_MODE=stale` возвращает те же сегменты с истёкшим `expiresAt`,
-`off` (по умолчанию) выключает тестовый источник. За пределами `APP_ENV=dev`
+`off` (по умолчанию) выключает статические фикстуры. За пределами `APP_ENV=dev`
 режим тестовых пробок игнорируется.

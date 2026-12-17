@@ -1,4 +1,14 @@
-# Автомобильный граф Москвы
+# Автомобильные графы Москвы и Сочи
+
+Для Сочи используйте `REGION=sochi sh deploy/osrm/build.sh`. Источник —
+[ЮФО, Geofabrik](https://download.geofabrik.de/russia/south-fed-district.html),
+© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
+Вырезка `39.48,43.32,40.40,43.90` включает запас вокруг зоны API.
+Сохраняйте `sochi.osm.pbf` и все `sochi.osrm.*` вместе. Для запуска и проверки
+см. [инструкции для обоих городов](../../README.md). Индекс адресов, слой
+строительства и контрольные маршруты ниже относятся к Москве.
+
+## Москва (по умолчанию)
 
 Источник: [ЦФО, Geofabrik](https://download.geofabrik.de/russia/central-fed-district.html),
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
