@@ -3,7 +3,8 @@ import sqlite3
 from collections import OrderedDict
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from math import cos, hypot, radians
+from hashlib import sha256
+from math import cos, hypot, radians, sin
 from time import monotonic, time
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ class Trip(BaseModel):
     route: Route
     car: bool
     seconds: list[float]
+    rating: int | None = None
 
 
 class RoutingUnavailable(Exception):
@@ -133,6 +135,7 @@ def to_route(raw: dict, options: RouteOptions, now: datetime) -> Trip:
             type=kind,
             shapeIndex=shape_index,
             instruction=instruction,
+            roadName=(step.get("name") or "").strip() or None,
             distanceToNextMeters=step["distance"],
             exitNumber=maneuver.get("exit"),
         ))
@@ -213,6 +216,8 @@ async def build_live_routes(points: list[GeoPoint], options: RouteOptions) -> li
                 "traffic_sampled_at": stamp, "coverage": coverage,
             })
         routes.append(route)
+    if options.avoid_traffic and any(route.traffic_sampled_at for route in routes):
+        routes.sort(key=lambda route: route.duration_seconds)
     return routes
 
 
@@ -248,12 +253,40 @@ def persist_routes(path: str, trips: list[Trip]) -> None:
 
 def get_route(route_id: str) -> Trip | None:
     if settings.route_db_path:
-        with closing(open_store(settings.route_db_path)) as db:
-            row = db.execute("SELECT payload FROM routes WHERE id = ? AND expires > ?", (route_id, time())).fetchone()
+        now = time()
+        with closing(open_store(settings.route_db_path)) as db, db:
+            row = db.execute(
+                "UPDATE routes SET expires = max(expires, ?) WHERE id = ? AND expires > ? RETURNING payload",
+                (now + ROUTE_TTL_SECONDS, route_id, now),
+            ).fetchone()
         return Trip.model_validate_json(row[0]) if row else None
-    prune_routes(monotonic())
+    now = monotonic()
+    prune_routes(now)
     cached = stored_routes.get(route_id)
+    if cached:
+        stored_routes[route_id] = (now + ROUTE_TTL_SECONDS, cached[1])
+        stored_routes.move_to_end(route_id)
     return cached[1] if cached else None
+
+
+def rate_trip(route_id: str, stars: int) -> int | None:
+    if not settings.route_db_path:
+        cached = stored_routes.get(route_id)
+        if not cached or cached[0] <= monotonic():
+            return None
+        trip = cached[1]
+        trip.rating = trip.rating or stars
+        return trip.rating
+    # Для повторной отправки достаточно отпечатка случайного идентификатора, без геометрии.
+    digest = sha256(route_id.encode()).digest()
+    with closing(open_store(settings.route_db_path)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS ratings (digest BLOB PRIMARY KEY, stars INTEGER NOT NULL)")
+        db.execute(
+            "INSERT OR IGNORE INTO ratings SELECT ?, ? FROM routes WHERE id = ? AND expires > ?",
+            (digest, stars, route_id, time()),
+        )
+        row = db.execute("SELECT stars FROM ratings WHERE digest = ?", (digest,)).fetchone()
+        return row[0] if row else None
 
 
 def match_progress(trip: Trip, position: GeoPoint, request_id: str) -> RouteProgressResponse:
@@ -263,7 +296,10 @@ def match_progress(trip: Trip, position: GeoPoint, request_id: str) -> RouteProg
         ((lon - position.lon) * meters_per_lon, (lat - position.lat) * 111_195)
         for lon, lat in route.geometry.coordinates
     ]
-    nearest_m = float("inf")
+    nearest_m = best_score = float("inf")
+    heading = getattr(position, "heading", None)
+    speed = getattr(position, "speed_kph", None)
+    course = radians(heading) if heading is not None and (speed is None or speed >= 5) else None
     best_distance = 0.0
     best_index = 0.0
     traveled = 0.0
@@ -272,7 +308,12 @@ def match_progress(trip: Trip, position: GeoPoint, request_id: str) -> RouteProg
         length = hypot(dx, dy)
         fraction = min(1, max(0, -(ax * dx + ay * dy) / length**2)) if length else 0
         off_route = hypot(ax + fraction * dx, ay + fraction * dy)
-        if off_route < nearest_m:
+        # На дублёрах и пересечениях учитываем курс, сохраняя реальное расстояние до дороги.
+        score = off_route
+        if course is not None and length:
+            score += 6 * (1 - (dx * sin(course) + dy * cos(course)) / length)
+        if score + 1e-6 < best_score:
+            best_score = score
             nearest_m = off_route
             best_distance = traveled + fraction * length
             best_index = index + fraction

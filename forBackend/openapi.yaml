@@ -199,7 +199,7 @@ paths:
         Сервер выполняет map matching позиции на ранее построенном маршруте и
         возвращает остаток пути и времени с учётом текущих пробок.
 
-        Маршрут хранится на сервере 20–30 минут. Если `routeId` истёк или
+        Маршрут хранится 20–30 минут после построения или последнего успешного progress. Если `routeId` истёк или
         неизвестен, возвращается `404`; клиент обязан построить маршрут заново.
         Решение о пересчёте по `offRouteM` принимает клиент (гистерезис).
       parameters:
@@ -227,6 +227,49 @@ paths:
                   $ref: '#/components/examples/RouteProgressExample'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /routes/{routeId}/rating:
+    post:
+      tags: [routes]
+      operationId: rateTrip
+      summary: Оценить поездку один раз для данного маршрута
+      parameters:
+        - $ref: '#/components/parameters/RequestIdHeader'
+        - name: routeId
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stars]
+              properties:
+                stars: {type: integer, minimum: 1, maximum: 5}
+      responses:
+        '200':
+          description: Оценка принята. Повтор возвращает исходную оценку.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestId, stars]
+                properties:
+                  requestId: {type: string}
+                  stars: {type: integer, minimum: 1, maximum: 5}
+              example: {requestId: req_rating, stars: 4}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -598,6 +641,9 @@ components:
         instruction:
           type: string
           description: Готовая к показу и озвучке строка на языке запроса.
+        roadName:
+          type: [string, 'null']
+          description: Название дороги после манёвра, если известно.
         distanceToNextMeters:
           type: [number, 'null']
           minimum: 0

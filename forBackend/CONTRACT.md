@@ -77,6 +77,7 @@
 | `GET /v1/reverse` | Адрес точки | `address.formatted`, `point` |
 | `POST /v1/routes` | До 3 маршрутов | `geometry`, `maneuvers`, `distanceMeters`, `durationSeconds`, `etaAt`, `trafficSampledAt`, `coverage` |
 | `POST /v1/routes/{routeId}/progress` | Map matching и актуальный ETA | `matched.offRouteM`, `remainingDistanceM`, `remainingDurationSeconds`, `nextManeuverIndex` |
+| `POST /v1/routes/{routeId}/rating` | Оценка поездки | `stars` от 1 до 5, повтор возвращает первую оценку |
 | `GET /v1/traffic` | Слой пробок по bbox и zoom | `FeatureCollection`, `congestion 0..4`, `coverage`, `expiresAt` |
 | `GET /v1/events` | Активные события по bbox | `FeatureCollection`, `type`, `severity`, `validFrom/To` |
 | `GET /v1/health` | Статус источников (без ключа) | `sources[].state/lastSuccessAt/freshnessSeconds` |
@@ -93,7 +94,7 @@
 
 ### Прогресс ведения
 
-- Сервер хранит построенный маршрут 20–30 минут и делает map matching.
+- Сервер хранит маршрут 20–30 минут после построения или последнего успешного progress и делает map matching.
 - `offRouteM` — расстояние отклонения; **решение о пересчёте принимает
   клиент** (гистерезис 30–50 м, 2–3 замера).
 - `404` на `routeId` означает «перестрой маршрут»; клиент это делает сам.
@@ -153,6 +154,7 @@
 | `/search` | 120/мин | 20 |
 | `/routes` | 30/мин | 5 |
 | `/routes/{id}/progress` | 120/мин | 10 |
+| `/routes/{id}/rating` | 10/мин | 3 |
 | `/traffic` | 60/мин | 10 |
 | `/events` | 60/мин | 10 |
 | `/health` | 12/мин | 3 |

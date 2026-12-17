@@ -45,6 +45,7 @@
           "type": "straight",
           "shapeIndex": 6,
           "instruction": "Продолжайте движение прямо",
+          "roadName": "Тверская улица",
           "distanceToNextMeters": 900.0
         },
         {

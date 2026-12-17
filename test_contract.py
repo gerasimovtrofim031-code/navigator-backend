@@ -237,6 +237,42 @@ class ContractTest(unittest.TestCase):
                     self.assertEqual(404, expired.status_code)
                     self.assertEqual("not_found", expired.json()["error"]["type"])
 
+    def test_trip_rating_is_validated_and_idempotent(self):
+        with TemporaryDirectory() as directory, patch.object(settings, "route_db_path", str(Path(directory) / "routes.db")), \
+                patch("app.services.live_routes.request_osrm_route", return_value=OSRM_ROUTE):
+            route = self.client.post("/v1/routes", json=REQUEST).json()["routes"][0]
+            url = f"/v1/routes/{route['id']}/rating"
+            self.assertEqual(422, self.client.post(url, json={"stars": 6}).status_code)
+            self.assertEqual(4, self.client.post(url, json={"stars": 4}).json()["stars"])
+            self.assertEqual(4, self.client.post(url, json={"stars": 2}).json()["stars"])
+            self.assertEqual(429, self.client.post("/v1/routes/unknown/rating", json={"stars": 1}).status_code)
+            buckets.clear()
+            self.assertEqual(404, self.client.post("/v1/routes/unknown/rating", json={"stars": 1}).status_code)
+
+    def test_progress_extends_only_active_route(self):
+        with TemporaryDirectory() as directory, patch("app.services.live_routes.request_osrm_route", return_value=OSRM_ROUTE):
+            for path in (None, str(Path(directory) / "routes.sqlite3")):
+                with patch.object(settings, "route_db_path", path), patch("app.services.live_routes.time") as wall, \
+                        patch("app.services.live_routes.monotonic") as mono:
+                    wall.return_value = mono.return_value = 100
+                    route = self.client.post("/v1/routes", json=REQUEST).json()["routes"][0]
+                    for minute, status in [(24, 200), (48, 200), (74, 404)]:
+                        wall.return_value = mono.return_value = 100 + minute * 60
+                        result = self.client.post(f"/v1/routes/{route['id']}/progress", json={"lon": TURN[0], "lat": TURN[1]})
+                        self.assertEqual(status, result.status_code)
+
+    def test_heading_disambiguates_return_leg_when_moving(self):
+        start = PORT["coordinates"]
+        end = [start[0] + .01, start[1]]
+        steps = [osrm_step("depart", [start, end, start], 1600), osrm_step("arrive", [start, start], 0)]
+        raw = {"code": "Ok", "routes": [{"legs": [{"steps": steps}], "distance": 1600, "duration": 200}]}
+        with patch("app.services.live_routes.request_osrm_route", return_value=raw):
+            route = self.client.post("/v1/routes", json=REQUEST).json()["routes"][0]
+        for heading, speed, expected in [(90, 30, 400), (270, 30, 1200), (270, 0, 400)]:
+            fix = dict(lon=start[0] + .005, lat=start[1], heading=heading, speedKph=speed)
+            result = self.client.post(f"/v1/routes/{route['id']}/progress", json=fix).json()
+            self.assertAlmostEqual(expected, result["matched"]["distanceFromStartM"], delta=1)
+
     def test_no_route_and_outage_are_distinct(self):
         with patch("app.services.live_routes.request_osrm_route", return_value={"code": "NoRoute"}):
             no_route = self.client.post("/v1/routes", json=REQUEST)
@@ -327,6 +363,15 @@ class ContractTest(unittest.TestCase):
                     return self.client.post(url, json={"lon": position[0], "lat": position[1]}).json()
 
                 self.assertGreater(route["durationSeconds"], 300)
+                detour = {"legs": [{"steps": [
+                    osrm_step("depart", [PORT["coordinates"], STATION["coordinates"]], 2000),
+                    osrm_step("arrive", [STATION["coordinates"]] * 2, 0),
+                ]}], "distance": 2000, "duration": 400}
+                alternatives = {"code": "Ok", "routes": [*OSRM_ROUTE["routes"], detour]}
+                with patch("app.services.live_routes.request_osrm_route", return_value=alternatives):
+                    for avoid, first in [(False, 1800), (True, 2000)]:
+                        req = {**REQUEST, "options": {"avoidTraffic": avoid}}
+                        self.assertEqual(first, self.client.post("/v1/routes", json=req).json()["routes"][0]["distanceMeters"])
                 self.assertAlmostEqual(route["durationSeconds"], progress(PORT["coordinates"])["remainingDurationSeconds"])
                 slow = progress(TURN)
                 self.assertEqual(1, slow["coverage"])

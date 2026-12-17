@@ -80,6 +80,7 @@ class Maneuver(BaseModel):
     type: ManeuverType
     shape_index: int = Field(alias="shapeIndex", ge=0)
     instruction: str
+    road_name: str | None = Field(None, alias="roadName")
     distance_to_next_meters: float | None = Field(None, alias="distanceToNextMeters", ge=0)
     exit_number: int | None = Field(None, alias="exitNumber", ge=1)
 
@@ -98,6 +99,14 @@ class Route(BaseModel):
 class RouteResponse(Response):
     routes: list[Route] = Field(max_length=3)
     no_route_reason: str | None = Field(None, alias="noRouteReason")
+
+
+class RatingRequest(BaseModel):
+    stars: int = Field(strict=True, ge=1, le=5)
+
+
+class RatingResponse(Response):
+    stars: int = Field(ge=1, le=5)
 
 
 class RouteProgressRequest(GeoPoint):

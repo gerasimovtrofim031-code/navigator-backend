@@ -11,6 +11,7 @@ LIMITS = {
     "/v1/reverse": (120, 20),
     "/v1/routes": (30, 5),
     "/v1/routes/progress": (120, 10),
+    "/v1/routes/rating": (10, 3),
     "/v1/traffic": (60, 10),
     "/v1/events": (60, 10),
     "/v1/health": (12, 3),
@@ -26,7 +27,9 @@ def error_response(request_id, status, kind, message, retryable=False, headers=N
 
 
 def rate_limit(path: str, ip: str, api_key: str) -> tuple[bool, dict[str, str]]:
-    endpoint = "/v1/routes/progress" if path.startswith("/v1/routes/") and path.endswith("/progress") else path
+    endpoint = path
+    if path.startswith("/v1/routes/") and path.endswith(("/progress", "/rating")):
+        endpoint = "/v1/routes/" + path.rsplit("/", 1)[1]
     if endpoint not in LIMITS:
         return True, {}
     limit, burst = LIMITS[endpoint]

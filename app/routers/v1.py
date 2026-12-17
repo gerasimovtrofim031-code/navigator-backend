@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query, Request, Response
 
 from app.config import settings
 from app.models.contract import (
-    Address, EventsResponse, HealthResponse, Language, Point, ReverseResponse,
+    Address, EventsResponse, HealthResponse, Language, Point, RatingRequest, RatingResponse, ReverseResponse,
     RouteProgressRequest, RouteProgressResponse, RouteRequest, RouteResponse,
     SearchResponse, SearchResult, SourceStatus, TrafficResponse,
 )
@@ -146,6 +146,14 @@ def route_progress(request: Request, route_id: str, position: RouteProgressReque
         logger.warning("progress outcome=expired_or_unknown")
         return error_response(request.state.request_id, 404, "not_found", "Маршрут не найден или истёк")
     return live_routes.match_progress(route, position, request.state.request_id)
+
+
+@router.post("/routes/{route_id}/rating", response_model=RatingResponse)
+def rate_trip(request: Request, route_id: str, payload: RatingRequest):
+    stars = live_routes.rate_trip(route_id, payload.stars)
+    if stars is None:
+        return error_response(request.state.request_id, 404, "not_found", "Маршрут не найден или истёк")
+    return RatingResponse(requestId=request.state.request_id, stars=stars)
 
 
 @router.get("/traffic", response_model=TrafficResponse)
